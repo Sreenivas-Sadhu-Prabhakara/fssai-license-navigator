@@ -106,10 +106,10 @@ func TestChecklistForTierAndActivity(t *testing.T) {
 			wantPresent: []string{
 				"Completed Form B application for a Central Licence",
 				"Import Export Code certificate",
-				"Proof of the turnover that puts the business above",
 				"Product recall plan",
 			},
 			wantAbsent: []string{
+				"Proof of the turnover that puts the business above",
 				"Certificate from the Ministry of Commerce",
 				"Scheme of operation for the e-commerce platform",
 			},
@@ -162,7 +162,6 @@ func TestChecklistForTierAndActivity(t *testing.T) {
 			tier: TierCentralLicence,
 			in: withInput(func(in *Input) {
 				in.Activity = ActivityProcessor
-				in.DairyLitresPerDay = 60_000
 			}),
 			wantPresent: []string{
 				"Source of raw material for milk, meat or meat products",
@@ -190,6 +189,22 @@ func TestChecklistForTierAndActivity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestProofOfTurnoverOnlyWhenTurnoverDecides(t *testing.T) {
+	const doc = "Proof of the turnover that puts the business above"
+	importer := func(turnover float64) string {
+		return joinDocuments(Tier(withInput(func(in *Input) {
+			in.IsImporter = true
+			in.AnnualTurnoverINR = turnover
+		})).Checklist)
+	}
+	if strings.Contains(importer(500_000_000), doc) {
+		t.Error("an importer at 50 crore is asked for proof of a turnover it does not have")
+	}
+	if !strings.Contains(importer(500_000_001), doc) {
+		t.Error("above 50 crore the proof of turnover is missing")
 	}
 }
 
@@ -254,7 +269,7 @@ func TestChecklistGrowsWithTheTier(t *testing.T) {
 func TestChecklistCSVRoundTrip(t *testing.T) {
 	d := Tier(withInput(func(in *Input) {
 		in.Activity = ActivityManufacturer
-		in.AnnualTurnoverINR = 4_000_000
+		in.AnnualTurnoverINR = 40_000_000
 	}))
 	out, err := ChecklistCSV(d)
 	if err != nil {

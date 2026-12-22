@@ -245,6 +245,89 @@ func TestOpenStoreOnAnUnreadableFile(t *testing.T) {
 	}
 }
 
+// oldFile is a data file exactly as the version before the March 2026 changes
+// wrote it, after "Use these figures" with one alert changed.
+const oldFile = `{
+  "version": 1,
+  "params": {
+    "pettyFBOTurnoverCeilingINR": 1200000,
+    "stateLicenceTurnoverCeilingINR": 200000000,
+    "pettyFBOCapacityKgPerDay": 100,
+    "stateCeilingFoodMTPerDay": 2,
+    "dairyBasicCeilingLitresPerDay": 500,
+    "stateCeilingDairyLitresPerDay": 50000,
+    "stateCeilingMilkSolidsMTPerYear": 2500,
+    "centralMinStatesOfOperation": 2,
+    "feeBasicRegistrationPerYearINR": 100,
+    "feeStateFoodServicePerYearINR": 2000,
+    "feeStateOtherFBOPerYearINR": 2000,
+    "feeStateManufacturerSmallPerYearINR": 3000,
+    "feeStateManufacturerLargePerYearINR": 5000,
+    "feeCentralLicencePerYearINR": 7500,
+    "stateFeeManufacturerBandMTPerDay": 1,
+    "stateFeeDairyBandLitresPerDay": 10000,
+    "validityMinYears": 1,
+    "validityMaxYears": 5,
+    "alertNoticeDays": 120,
+    "alertWarningDays": 30,
+    "alertCriticalDays": 7,
+    "lateRenewalPenaltyPerDayINR": 100
+  },
+  "licences": [
+    {"id": "l1", "businessName": "Calm Cafe", "licenceNumber": "12345678901234", "tier": "state", "expiryDate": "2027-03-31", "notes": ""}
+  ]
+}`
+
+func TestFileFromBeforeTheRuleChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.json")
+	if err := os.WriteFile(path, []byte(oldFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Nothing changes on its own: the saved limits still decide, and say so.
+	p := st.params()
+	if p.PettyFBOTurnoverCeilingINR != 1_200_000 || p.AlertNoticeDays != 120 || p.FeeStateLicencePerYearINR != 5_000 {
+		t.Errorf("params = %+v", p)
+	}
+	if got := st.outdated(); len(got) != 5 {
+		t.Errorf("notice = %q, want two limits and three groups of retired figures", got)
+	}
+	// Saving a licence keeps the notice, and the old record is as it was.
+	if _, err := st.addLicence(fssai.Licence{BusinessName: "New", IssueDate: "2026-05-01", FeeDueDate: "2027-04-30"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = openStore(path); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.outdated()) != 5 {
+		t.Error("the notice was lost by saving something else")
+	}
+	want := fssai.Licence{ID: "l1", BusinessName: "Calm Cafe", LicenceNumber: "12345678901234", Tier: fssai.TierStateLicence, ExpiryDate: "2027-03-31"}
+	if got := st.licences()[0]; got != want {
+		t.Errorf("the old record = %+v, want %+v", got, want)
+	}
+
+	// One action takes the current figures and keeps the user's own alert.
+	h := newServer(st)
+	if rec := do(t, h, http.MethodPost, "/api/params/current", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"outdated":[]`) {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	if st, err = openStore(path); err != nil {
+		t.Fatal(err)
+	}
+	p = st.params()
+	if p.PettyFBOTurnoverCeilingINR != 15_000_000 || p.StateLicenceTurnoverCeilingINR != 500_000_000 || p.AlertNoticeDays != 120 {
+		t.Errorf("after taking the current figures: %+v", p)
+	}
+	if len(st.outdated()) != 0 {
+		t.Errorf("notice still shown: %q", st.outdated())
+	}
+}
+
 // ------------------------------------------------------------------- the API
 
 func do(t *testing.T, h http.Handler, method, target string, body string) *httptest.ResponseRecorder {
@@ -269,7 +352,7 @@ func TestServerServesTheEmbeddedUI(t *testing.T) {
 	}
 	page := rec.Body.String()
 	for _, want := range []string{
-		"<h1>FSSAI licence tier finder and renewal tracker for food businesses</h1>",
+		"<h1>FSSAI licence tier finder and due-date tracker for food businesses</h1>",
 		"Content-Security-Policy",
 		"assets/app.js",
 	} {
@@ -295,11 +378,15 @@ func TestServerTierEndpoint(t *testing.T) {
 		want  string
 	}{
 		{"petty trader", "turnover=500000&activity=trader", "basic"},
-		{"mid-sized restaurant", "turnover=5000000&activity=restaurant", "state"},
+		{"mid-sized restaurant", "turnover=50000000&activity=restaurant", "state"},
+		{"small caterer", "turnover=500000&activity=caterer", "state"},
+		{"supplement maker", "turnover=500000&activity=manufacturer&special=1", "central"},
+		{"off-standard export", "turnover=500000&activity=manufacturer&offstandard=1", "central"},
+		{"railway caterer", "turnover=20000000&activity=caterer&rail=1", "central"},
+		{"store on Central Government premises", "turnover=500000&activity=storage&agency=1", "central"},
 		{"importer", "turnover=500000&activity=trader&importer=1", "central"},
 		{"two states", "turnover=500000&activity=trader&states=2", "central"},
-		{"large plant in tonnes", "turnover=5000000&activity=manufacturer&capacity=3&unit=MT/day", "central"},
-		{"small plant in kilos", "turnover=5000000&activity=manufacturer&capacity=900&unit=kg/day", "state"},
+		{"daily output no longer counts", "turnover=5000000&activity=manufacturer&capacity=3&unit=MT/day", "basic"},
 		{"airport kiosk", "turnover=400000&activity=retailer&port=on", "central"},
 		{"no answers at all", "", "basic"},
 	}
@@ -333,10 +420,9 @@ func TestServerTierRejectsNonsense(t *testing.T) {
 	h := newServer(tempStore(t))
 	for _, query := range []string{
 		"activity=bakery",
-		"unit=bags",
 		"turnover=lots",
 		"states=many",
-		"capacity=-5",
+		"turnover=-5",
 	} {
 		rec := do(t, h, http.MethodGet, "/api/tier?"+query, "")
 		if rec.Code != http.StatusBadRequest {
@@ -353,7 +439,7 @@ func TestServerTierRejectsNonsense(t *testing.T) {
 func TestServerChecklistCSV(t *testing.T) {
 	h := newServer(tempStore(t))
 	rec := do(t, h, http.MethodGet,
-		"/api/checklist.csv?turnover=5000000&activity=manufacturer&capacity=500", "")
+		"/api/checklist.csv?turnover=50000000&activity=manufacturer", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -401,7 +487,7 @@ func TestServerLicenceLifecycle(t *testing.T) {
 	if state.AsOf != "2026-11-24" {
 		t.Errorf("asOf = %q, want the date that was asked for", state.AsOf)
 	}
-	r := state.Watchlist[0].Renewal
+	r := state.Watchlist[0].Next
 	if r.DaysRemaining != 7 || r.Level != fssai.AlertCritical {
 		t.Errorf("renewal = %d days at %v, want 7 days at Critical", r.DaysRemaining, r.Level)
 	}
@@ -454,7 +540,7 @@ func TestServerBadAsOf(t *testing.T) {
 
 func TestServerParamsOverrideChangesTheAnswer(t *testing.T) {
 	h := newServer(tempStore(t))
-	const query = "/api/tier?turnover=1500000&activity=trader"
+	const query = "/api/tier?turnover=18000000&activity=trader"
 
 	tierOf := func() string {
 		rec := do(t, h, http.MethodGet, query, "")
@@ -470,7 +556,7 @@ func TestServerParamsOverrideChangesTheAnswer(t *testing.T) {
 	}
 
 	raised := fssai.DefaultParams()
-	raised.PettyFBOTurnoverCeilingINR = 2_000_000
+	raised.PettyFBOTurnoverCeilingINR = 20_000_000
 	body, err := json.Marshal(raised)
 	if err != nil {
 		t.Fatalf("Marshal() = %v", err)
@@ -517,7 +603,6 @@ func TestServerStateEndpoint(t *testing.T) {
 			Key   string `json:"key"`
 			Label string `json:"label"`
 		} `json:"activities"`
-		Units     []map[string]string `json:"units"`
 		Tiers     []map[string]string `json:"tiers"`
 		Watchlist []fssai.WatchItem   `json:"watchlist"`
 	}
@@ -535,8 +620,8 @@ func TestServerStateEndpoint(t *testing.T) {
 			t.Errorf("activity option %+v is incomplete", a)
 		}
 	}
-	if len(state.Units) != 2 || len(state.Tiers) != 3 {
-		t.Errorf("units = %d, tiers = %d, want 2 and 3", len(state.Units), len(state.Tiers))
+	if len(state.Tiers) != 3 {
+		t.Errorf("tiers = %d, want 3", len(state.Tiers))
 	}
 	if state.Params.PettyCeiling != fssai.PettyFBOTurnoverCeilingINR {
 		t.Errorf("params petty ceiling = %v, want %v", state.Params.PettyCeiling, fssai.PettyFBOTurnoverCeilingINR)
@@ -579,10 +664,6 @@ func TestInputFromQuery(t *testing.T) {
 	in, err := inputFromQuery(map[string][]string{
 		"turnover": {" 2500000 "},
 		"activity": {"processor"},
-		"capacity": {"1.5"},
-		"unit":     {"MT/day"},
-		"dairy":    {"400"},
-		"solids":   {"12"},
 		"states":   {"3"},
 		"importer": {"true"},
 		"exporter": {"0"},
@@ -596,12 +677,6 @@ func TestInputFromQuery(t *testing.T) {
 	}
 	if in.Activity != fssai.ActivityProcessor {
 		t.Errorf("activity = %v", in.Activity)
-	}
-	if in.ProductionCapacityPerDay != 1.5 || in.CapacityUnit != fssai.UnitMTPerDay {
-		t.Errorf("capacity = %v %v", in.ProductionCapacityPerDay, in.CapacityUnit)
-	}
-	if in.DairyLitresPerDay != 400 || in.DairyMilkSolidsMTPerYear != 12 {
-		t.Errorf("dairy = %v / %v", in.DairyLitresPerDay, in.DairyMilkSolidsMTPerYear)
 	}
 	if in.StatesOfOperation != 3 {
 		t.Errorf("states = %v", in.StatesOfOperation)
@@ -619,9 +694,6 @@ func TestInputFromQuery(t *testing.T) {
 	}
 	if empty.Activity != fssai.ActivityManufacturer {
 		t.Errorf("activity default = %q", empty.Activity)
-	}
-	if empty.CapacityUnit != fssai.UnitKgPerDay {
-		t.Errorf("unit default = %q", empty.CapacityUnit)
 	}
 }
 

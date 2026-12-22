@@ -1,128 +1,107 @@
 // Package fssai decides which tier of food business licence an Indian food
 // business operator needs under the Food Safety and Standards Act, 2006 and
 // the Food Safety and Standards (Licensing and Registration of Food
-// Businesses) Regulations, 2011, and tracks the renewal date of a licence.
+// Businesses) Regulations, 2011 as amended in March 2026, and watches the dates
+// that can suspend a licence.
 //
-// Every statutory threshold, ceiling and fee lives in this file as a named
-// constant and is mirrored into [Params] so a caller can override it when the
-// authority revises the figures. All figures are INDICATIVE: confirm the
-// current ones on the FoSCoS portal before you apply.
+// Every statutory threshold, fee and date lives in this file as a named
+// constant with its source, and the figures are mirrored into [Params] so a
+// caller can override them when the authority revises them. Confirm the current
+// ones on the FoSCoS portal before you apply.
 package fssai
 
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
-// Turnover thresholds, in rupees per financial year.
+// Where the rules below come from.
 const (
-	// PettyFBOTurnoverCeilingINR is the annual turnover ceiling for a petty
-	// food business operator, who needs only a Basic Registration.
-	// Twelve lakh rupees.
-	PettyFBOTurnoverCeilingINR = 1_200_000.0
-
-	// StateLicenceTurnoverCeilingINR is the annual turnover above which a
-	// Central Licence is required instead of a State Licence.
-	// Twenty crore rupees.
-	StateLicenceTurnoverCeilingINR = 200_000_000.0
+	// SourceOrder is the FSSAI order of 13 March 2026: the turnover bands, in
+	// force from 1 April 2026, replacing every earlier threshold or criterion.
+	SourceOrder = "https://www.fssai.gov.in/upload/advisories/2026/03/69b4054bb6cd6Order%20dated%2013thMarch2026_Revised%20Turnover%20threshold.pdf"
+	// SourceFAQ is the FSSAI FAQ of 27 March 2026: perpetual validity, fee for
+	// any number of years, migration of older licences.
+	SourceFAQ = "https://www.fssai.gov.in/upload/advisories/2026/03/69c6a23234827order_27032026.pdf"
+	// SourceKindOfBusiness is the FoSCoS list updated on 1 April 2026: the tier
+	// and the annual fee for each kind of business.
+	SourceKindOfBusiness = "https://foscos.fssai.gov.in/assets/docs/Revised_2ndApril2026KindofBusinessEligibility.pdf"
+	// SourceAmendment is the gazette text of 10 March 2026: regulation 2.1.7
+	// (validity, deemed suspension, surrender) and 2.1.1(7) (street vendors).
+	SourceAmendment = "https://taxguru.in/?p=1031206"
 )
 
-// Production-capacity ceilings. Capacity is read per day and is meant for
-// manufacturing and processing units; traders, retailers and food service
-// operators normally declare zero.
+// Dates on which the rules changed.
 const (
-	// PettyFBOCapacityKgPerDay is the food production capacity ceiling for a
-	// petty food business operator. Above it a State Licence is needed even
-	// when turnover is small.
-	PettyFBOCapacityKgPerDay = 100.0
-
-	// StateCeilingFoodMTPerDay is the food manufacturing or processing
-	// capacity above which a Central Licence is required. Two metric tonnes
-	// per day.
-	StateCeilingFoodMTPerDay = 2.0
+	// PerpetualRuleFrom is the day the new regulation 2.1.7 came into force.
+	// Until the day before, a licence ran out on its printed date.
+	PerpetualRuleFrom = "2026-03-10"
+	// NoExpiryIssuedFrom is the first issue date from which FSSAI says every
+	// licence and registration has no expiry date (FAQ, question 12). The
+	// turnover bands and fees below apply from the same day.
+	NoExpiryIssuedFrom = "2026-04-01"
 )
 
-// Milk and milk products ceilings.
+// Turnover bands, in rupees per financial year, for applications made on or
+// after 1 April 2026 (SourceOrder).
 const (
-	// DairyBasicCeilingLitresPerDay is the milk handling ceiling for a petty
-	// food business operator. Five hundred litres per day.
-	DairyBasicCeilingLitresPerDay = 500.0
+	// PettyFBOTurnoverCeilingINR is the turnover up to and including which a
+	// Registration is enough. One and a half crore rupees.
+	PettyFBOTurnoverCeilingINR = 15_000_000.0
 
-	// StateCeilingDairyLitresPerDay is the milk handling capacity above which
-	// a Central Licence is required. Fifty thousand litres per day.
-	StateCeilingDairyLitresPerDay = 50_000.0
+	// StateLicenceTurnoverCeilingINR is the turnover above which a Central
+	// Licence is required instead of a State Licence. Fifty crore rupees.
+	StateLicenceTurnoverCeilingINR = 500_000_000.0
+)
 
-	// StateCeilingMilkSolidsMTPerYear is the milk solids throughput above
-	// which a Central Licence is required. Two thousand five hundred metric
-	// tonnes per annum.
-	StateCeilingMilkSolidsMTPerYear = 2_500.0
+// The bands before 1 April 2026: twelve lakh and twenty crore rupees. They are
+// kept only to recognise a figure saved by an earlier version of this tool.
+const (
+	OldPettyFBOTurnoverCeilingINR     = 1_200_000.0
+	OldStateLicenceTurnoverCeilingINR = 200_000_000.0
 )
 
 // CentralMinStatesOfOperation is the number of states of operation at which
 // the head office needs a Central Licence. Operating in two or more states
-// triggers it.
+// triggers it (SourceKindOfBusiness).
 const CentralMinStatesOfOperation = 2
 
-// Indicative government fees, in rupees per year of validity.
+// Government fees, in rupees per year (SourceKindOfBusiness).
 const (
-	// FeeBasicRegistrationPerYearINR is the fee for a Basic Registration.
+	// FeeBasicRegistrationPerYearINR is the fee for a Registration.
 	FeeBasicRegistrationPerYearINR = 100
 
-	// FeeStateFoodServicePerYearINR is the State Licence fee for food service
-	// operators: restaurants, caterers, canteens and clubs.
-	FeeStateFoodServicePerYearINR = 2_000
+	// FeeHawkerPerYearINR is the registration fee for a hawker, waived since
+	// 28 September 2024.
+	FeeHawkerPerYearINR = 0
 
-	// FeeStateOtherFBOPerYearINR is the State Licence fee for any other food
-	// business operator: traders, retailers, distributors, transporters and
-	// storage units.
-	FeeStateOtherFBOPerYearINR = 2_000
-
-	// FeeStateManufacturerSmallPerYearINR is the State Licence fee for a
-	// manufacturer or processor at or below the small-unit capacity band.
-	FeeStateManufacturerSmallPerYearINR = 3_000
-
-	// FeeStateManufacturerLargePerYearINR is the State Licence fee for a
-	// manufacturer or processor above the small-unit capacity band.
-	FeeStateManufacturerLargePerYearINR = 5_000
+	// FeeStateLicencePerYearINR is the State Licence fee for every kind of
+	// business.
+	FeeStateLicencePerYearINR = 5_000
 
 	// FeeCentralLicencePerYearINR is the fee for a Central Licence.
 	FeeCentralLicencePerYearINR = 7_500
+
+	// FeeCentralCateringPerYearINR is the lower Central Licence fee for food
+	// service in Central Government establishments and at railway stations.
+	FeeCentralCateringPerYearINR = 2_000
 )
 
-// Capacity bands that separate the two State Licence manufacturing fees.
-const (
-	// StateFeeManufacturerBandMTPerDay is the food capacity at or below which
-	// the small-unit manufacturing fee applies. One metric tonne per day.
-	StateFeeManufacturerBandMTPerDay = 1.0
+// FeeTableYears is how many years the fee table is worked out for. It is not a
+// limit: the fee can be paid for any number of years at once (SourceFAQ).
+const FeeTableYears = 5
 
-	// StateFeeDairyBandLitresPerDay is the milk capacity at or below which the
-	// small-unit manufacturing fee applies. Ten thousand litres per day.
-	StateFeeDairyBandLitresPerDay = 10_000.0
-)
-
-// Validity a licence or registration can be applied for, in years.
-const (
-	ValidityMinYears = 1
-	ValidityMaxYears = 5
-)
-
-// Renewal alert thresholds, in days remaining before expiry.
+// Alert thresholds, in days remaining before a due date.
 const (
 	AlertNoticeDays   = 90
 	AlertWarningDays  = 30
 	AlertCriticalDays = 7
 )
 
-// LateRenewalPenaltyPerDayINR is the indicative late fee charged for each day
-// a renewal is filed after the licence has expired.
-const LateRenewalPenaltyPerDayINR = 100
-
 // LicenceNumberDigits is the length of an FSSAI registration or licence
 // number.
 const LicenceNumberDigits = 14
-
-// KgPerMetricTonne converts kilogrammes to metric tonnes.
-const KgPerMetricTonne = 1000.0
 
 // Params holds every figure the tier decision depends on. [DefaultParams]
 // fills it from the named constants above; a caller may change any field and
@@ -131,69 +110,35 @@ type Params struct {
 	PettyFBOTurnoverCeilingINR     float64 `json:"pettyFBOTurnoverCeilingINR"`
 	StateLicenceTurnoverCeilingINR float64 `json:"stateLicenceTurnoverCeilingINR"`
 
-	PettyFBOCapacityKgPerDay float64 `json:"pettyFBOCapacityKgPerDay"`
-	StateCeilingFoodMTPerDay float64 `json:"stateCeilingFoodMTPerDay"`
-
-	DairyBasicCeilingLitresPerDay   float64 `json:"dairyBasicCeilingLitresPerDay"`
-	StateCeilingDairyLitresPerDay   float64 `json:"stateCeilingDairyLitresPerDay"`
-	StateCeilingMilkSolidsMTPerYear float64 `json:"stateCeilingMilkSolidsMTPerYear"`
-
 	CentralMinStatesOfOperation int `json:"centralMinStatesOfOperation"`
 
-	FeeBasicRegistrationPerYearINR      int `json:"feeBasicRegistrationPerYearINR"`
-	FeeStateFoodServicePerYearINR       int `json:"feeStateFoodServicePerYearINR"`
-	FeeStateOtherFBOPerYearINR          int `json:"feeStateOtherFBOPerYearINR"`
-	FeeStateManufacturerSmallPerYearINR int `json:"feeStateManufacturerSmallPerYearINR"`
-	FeeStateManufacturerLargePerYearINR int `json:"feeStateManufacturerLargePerYearINR"`
-	FeeCentralLicencePerYearINR         int `json:"feeCentralLicencePerYearINR"`
-
-	StateFeeManufacturerBandMTPerDay float64 `json:"stateFeeManufacturerBandMTPerDay"`
-	StateFeeDairyBandLitresPerDay    float64 `json:"stateFeeDairyBandLitresPerDay"`
-
-	ValidityMinYears int `json:"validityMinYears"`
-	ValidityMaxYears int `json:"validityMaxYears"`
+	FeeBasicRegistrationPerYearINR int `json:"feeBasicRegistrationPerYearINR"`
+	FeeStateLicencePerYearINR      int `json:"feeStateLicencePerYearINR"`
+	FeeCentralLicencePerYearINR    int `json:"feeCentralLicencePerYearINR"`
+	FeeCentralCateringPerYearINR   int `json:"feeCentralCateringPerYearINR"`
 
 	AlertNoticeDays   int `json:"alertNoticeDays"`
 	AlertWarningDays  int `json:"alertWarningDays"`
 	AlertCriticalDays int `json:"alertCriticalDays"`
-
-	LateRenewalPenaltyPerDayINR int `json:"lateRenewalPenaltyPerDayINR"`
 }
 
-// DefaultParams returns the indicative figures published for the FSSAI
-// licensing tiers. Confirm them on the FoSCoS portal before applying.
+// DefaultParams returns the figures FSSAI publishes for the licensing tiers
+// since 1 April 2026. Confirm them on the FoSCoS portal before applying.
 func DefaultParams() Params {
 	return Params{
 		PettyFBOTurnoverCeilingINR:     PettyFBOTurnoverCeilingINR,
 		StateLicenceTurnoverCeilingINR: StateLicenceTurnoverCeilingINR,
 
-		PettyFBOCapacityKgPerDay: PettyFBOCapacityKgPerDay,
-		StateCeilingFoodMTPerDay: StateCeilingFoodMTPerDay,
-
-		DairyBasicCeilingLitresPerDay:   DairyBasicCeilingLitresPerDay,
-		StateCeilingDairyLitresPerDay:   StateCeilingDairyLitresPerDay,
-		StateCeilingMilkSolidsMTPerYear: StateCeilingMilkSolidsMTPerYear,
-
 		CentralMinStatesOfOperation: CentralMinStatesOfOperation,
 
-		FeeBasicRegistrationPerYearINR:      FeeBasicRegistrationPerYearINR,
-		FeeStateFoodServicePerYearINR:       FeeStateFoodServicePerYearINR,
-		FeeStateOtherFBOPerYearINR:          FeeStateOtherFBOPerYearINR,
-		FeeStateManufacturerSmallPerYearINR: FeeStateManufacturerSmallPerYearINR,
-		FeeStateManufacturerLargePerYearINR: FeeStateManufacturerLargePerYearINR,
-		FeeCentralLicencePerYearINR:         FeeCentralLicencePerYearINR,
-
-		StateFeeManufacturerBandMTPerDay: StateFeeManufacturerBandMTPerDay,
-		StateFeeDairyBandLitresPerDay:    StateFeeDairyBandLitresPerDay,
-
-		ValidityMinYears: ValidityMinYears,
-		ValidityMaxYears: ValidityMaxYears,
+		FeeBasicRegistrationPerYearINR: FeeBasicRegistrationPerYearINR,
+		FeeStateLicencePerYearINR:      FeeStateLicencePerYearINR,
+		FeeCentralLicencePerYearINR:    FeeCentralLicencePerYearINR,
+		FeeCentralCateringPerYearINR:   FeeCentralCateringPerYearINR,
 
 		AlertNoticeDays:   AlertNoticeDays,
 		AlertWarningDays:  AlertWarningDays,
 		AlertCriticalDays: AlertCriticalDays,
-
-		LateRenewalPenaltyPerDayINR: LateRenewalPenaltyPerDayINR,
 	}
 }
 
@@ -208,19 +153,9 @@ func (p Params) Validate() error {
 		msg string
 	}
 	checks := []check{
-		{p.PettyFBOTurnoverCeilingINR > 0, "petty food business operator turnover ceiling must be above zero"},
-		{p.StateLicenceTurnoverCeilingINR > p.PettyFBOTurnoverCeilingINR, "State Licence turnover ceiling must be above the petty food business operator ceiling"},
-		{p.PettyFBOCapacityKgPerDay > 0, "petty food business operator capacity ceiling must be above zero"},
-		{p.StateCeilingFoodMTPerDay > 0, "State food capacity ceiling must be above zero"},
-		{p.StateCeilingFoodMTPerDay*KgPerMetricTonne > p.PettyFBOCapacityKgPerDay, "State food capacity ceiling must be above the petty food business operator capacity ceiling"},
-		{p.DairyBasicCeilingLitresPerDay > 0, "petty dairy ceiling must be above zero"},
-		{p.StateCeilingDairyLitresPerDay > p.DairyBasicCeilingLitresPerDay, "State dairy ceiling must be above the petty dairy ceiling"},
-		{p.StateCeilingMilkSolidsMTPerYear > 0, "milk solids ceiling must be above zero"},
+		{p.PettyFBOTurnoverCeilingINR > 0, "Registration turnover limit must be above zero"},
+		{p.StateLicenceTurnoverCeilingINR > p.PettyFBOTurnoverCeilingINR, "State Licence turnover limit must be above the Registration limit"},
 		{p.CentralMinStatesOfOperation >= 2, "the multi-state trigger must be two states or more"},
-		{p.StateFeeManufacturerBandMTPerDay > 0, "manufacturing fee band must be above zero"},
-		{p.StateFeeDairyBandLitresPerDay > 0, "dairy fee band must be above zero"},
-		{p.ValidityMinYears >= 1, "minimum validity must be at least one year"},
-		{p.ValidityMaxYears >= p.ValidityMinYears, "maximum validity must not be below the minimum"},
 		{p.AlertNoticeDays > p.AlertWarningDays, "the notice threshold must be further out than the warning threshold"},
 		{p.AlertWarningDays > p.AlertCriticalDays, "the warning threshold must be further out than the critical threshold"},
 		{p.AlertCriticalDays >= 0, "the critical threshold cannot be negative"},
@@ -234,17 +169,105 @@ func (p Params) Validate() error {
 		v    int
 		name string
 	}{
-		{p.FeeBasicRegistrationPerYearINR, "Basic Registration fee"},
-		{p.FeeStateFoodServicePerYearINR, "State Licence food service fee"},
-		{p.FeeStateOtherFBOPerYearINR, "State Licence other food business fee"},
-		{p.FeeStateManufacturerSmallPerYearINR, "State Licence small manufacturing fee"},
-		{p.FeeStateManufacturerLargePerYearINR, "State Licence large manufacturing fee"},
+		{p.FeeBasicRegistrationPerYearINR, "Registration fee"},
+		{p.FeeStateLicencePerYearINR, "State Licence fee"},
 		{p.FeeCentralLicencePerYearINR, "Central Licence fee"},
-		{p.LateRenewalPenaltyPerDayINR, "late renewal penalty"},
+		{p.FeeCentralCateringPerYearINR, "Central Licence fee for Central Government and railway catering"},
 	} {
 		if f.v < 0 {
 			return fmt.Errorf("%w: %s cannot be negative", ErrInvalidParams, f.name)
 		}
 	}
 	return nil
+}
+
+// retiredKeys are the figures an earlier version of this tool saved that no
+// rule uses any more, grouped by the sentence that explains why. A data file
+// that holds any of them was saved before the March 2026 changes.
+var retiredKeys = []struct {
+	keys []string
+	why  string
+}{
+	{
+		[]string{"feeStateFoodServicePerYearINR", "feeStateOtherFBOPerYearINR", "feeStateManufacturerSmallPerYearINR", "feeStateManufacturerLargePerYearINR"},
+		"State Licence fees by kind of business (you had %s saved) are not used any more: since 1 April 2026 there is one State Licence fee of ₹5,000 a year for every kind.",
+	},
+	{
+		[]string{"pettyFBOCapacityKgPerDay", "stateCeilingFoodMTPerDay", "dairyBasicCeilingLitresPerDay", "stateCeilingDairyLitresPerDay", "stateCeilingMilkSolidsMTPerYear", "stateFeeManufacturerBandMTPerDay", "stateFeeDairyBandLitresPerDay"},
+		"Daily food, milk and milk-solids limits (you had %s saved) are not used any more: since 1 April 2026 they decide neither the tier nor the fee.",
+	},
+	{
+		[]string{"validityMinYears", "validityMaxYears", "lateRenewalPenaltyPerDayINR"},
+		"Validity in years and the late renewal fee per day (you had %s saved) are not used any more: since 10 March 2026 a licence stays valid until it is suspended, cancelled or surrendered.",
+	},
+}
+
+// RetiredFigures picks out of a saved figure set the ones no rule uses any
+// more. It returns nil when there are none.
+func RetiredFigures(saved map[string]float64) map[string]float64 {
+	var out map[string]float64
+	for _, group := range retiredKeys {
+		for _, k := range group.keys {
+			if v, ok := saved[k]; ok {
+				if out == nil {
+					out = map[string]float64{}
+				}
+				out[k] = v
+			}
+		}
+	}
+	return out
+}
+
+// OutdatedBands names each saved turnover limit that is the published one from
+// before 1 April 2026. A saved figure stays in force until the user replaces
+// it, so the decision has to say that it rests on an old one.
+func OutdatedBands(p Params) []string {
+	return outdatedBands(p, false)
+}
+
+// outdatedBands also names any other saved limit that differs from the current
+// one when the file is known to have been saved before the change.
+func outdatedBands(p Params, savedBefore bool) []string {
+	var out []string
+	for _, b := range []struct {
+		name            string
+		saved, old, now float64
+	}{
+		{"Registration", p.PettyFBOTurnoverCeilingINR, OldPettyFBOTurnoverCeilingINR, PettyFBOTurnoverCeilingINR},
+		{"State Licence", p.StateLicenceTurnoverCeilingINR, OldStateLicenceTurnoverCeilingINR, StateLicenceTurnoverCeilingINR},
+	} {
+		if b.saved == b.old || (savedBefore && b.saved != b.now) {
+			out = append(out, fmt.Sprintf(
+				"Your saved %s turnover limit of %s is out of date: since 1 April 2026 the limit is %s. The tool still uses your saved figure.",
+				b.name, FormatINR(b.saved), FormatINR(b.now)))
+		}
+	}
+	return out
+}
+
+// OutdatedNotice lists, one sentence each, the saved figures the March 2026
+// changes overtook: the turnover limits still in use and the retired figures.
+func OutdatedNotice(p Params, retired map[string]float64) []string {
+	out := outdatedBands(p, len(retired) > 0)
+	for _, group := range retiredKeys {
+		var had []string
+		for _, k := range group.keys {
+			if v, ok := retired[k]; ok {
+				had = append(had, FormatNumber(v))
+			}
+		}
+		if len(had) > 0 {
+			out = append(out, fmt.Sprintf(group.why, strings.Join(had, " / ")))
+		}
+	}
+	return out
+}
+
+// WithCurrentBands returns the figure set with the turnover limits FSSAI
+// publishes now and every other figure as it was.
+func (p Params) WithCurrentBands() Params {
+	p.PettyFBOTurnoverCeilingINR = PettyFBOTurnoverCeilingINR
+	p.StateLicenceTurnoverCeilingINR = StateLicenceTurnoverCeilingINR
+	return p
 }

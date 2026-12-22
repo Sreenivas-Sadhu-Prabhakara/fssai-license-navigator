@@ -13,12 +13,12 @@ import (
 // DateLayout is the date format used everywhere a date is stored or entered.
 const DateLayout = "2006-01-02"
 
-// AlertLevel grades how urgent a renewal is.
+// AlertLevel grades how urgent a date is.
 type AlertLevel int
 
-// The alert levels, from "nothing to do" to "expired".
+// The alert levels, from "nothing to do" to "overdue".
 const (
-	// AlertUnknown is used when an expiry date cannot be read.
+	// AlertUnknown is used when a date is missing or cannot be read.
 	AlertUnknown AlertLevel = iota - 1
 	AlertOK
 	AlertNotice
@@ -130,63 +130,101 @@ func DaysBetween(from, to time.Time) int {
 	return dayNumber(to) - dayNumber(from)
 }
 
-// Renewal is how a single expiry date stands on a given day.
-type Renewal struct {
-	ExpiryDate    string     `json:"expiryDate"`
+// DueKind says which of a licence's dates is being watched.
+type DueKind string
+
+// The dates a licence can carry.
+const (
+	// DueFee is the day the annual fee is due, as FoSCoS shows it.
+	DueFee DueKind = "fee"
+	// DueReturn is the day the annual return is due.
+	DueReturn DueKind = "return"
+	// DuePrinted is the "valid up to" date printed on an older licence.
+	DuePrinted DueKind = "printed"
+)
+
+// Label returns the display name of the date.
+func (k DueKind) Label() string {
+	switch k {
+	case DueFee:
+		return "Annual fee"
+	case DueReturn:
+		return "Annual return"
+	}
+	return "Printed valid up to"
+}
+
+// Due is how one date of a licence stands on a given day.
+type Due struct {
+	Kind          DueKind    `json:"kind"`
+	KindLabel     string     `json:"kindLabel"`
+	Date          string     `json:"date"`
 	AsOf          string     `json:"asOf"`
 	DaysRemaining int        `json:"daysRemaining"`
 	Level         AlertLevel `json:"level"`
 	LevelName     string     `json:"levelName"`
-	Overdue       bool       `json:"overdue"`
-	// PenaltyINR is the indicative late fee already accrued on an expired
-	// licence, and zero while the licence is still in date.
-	PenaltyINR int    `json:"penaltyINR"`
-	Message    string `json:"message"`
+	Message       string     `json:"message"`
 }
 
-// RenewalStatus reports the days remaining and the alert level for an expiry
-// date, using the published indicative thresholds. The licence counts as valid
-// through the whole of its expiry date, so the day of expiry is nought days
-// remaining and not yet overdue.
-func RenewalStatus(expiry, asOf time.Time) Renewal {
-	return RenewalStatusWith(DefaultParams(), expiry, asOf)
-}
-
-// RenewalStatusWith reports the days remaining and the alert level against a
-// caller-supplied threshold set.
-func RenewalStatusWith(p Params, expiry, asOf time.Time) Renewal {
-	days := DaysBetween(asOf, expiry)
-	r := Renewal{
-		ExpiryDate:    civil(expiry).Format(DateLayout),
+// DueStatus reports the days remaining and the alert level for one date. The
+// due date itself still counts as in time.
+func DueStatus(p Params, kind DueKind, date, asOf time.Time) Due {
+	days := DaysBetween(asOf, date)
+	d := Due{
+		Kind:          kind,
+		KindLabel:     kind.Label(),
+		Date:          civil(date).Format(DateLayout),
 		AsOf:          civil(asOf).Format(DateLayout),
 		DaysRemaining: days,
 	}
 	switch {
 	case days < 0:
-		r.Level, r.Overdue = AlertOverdue, true
-		r.PenaltyINR = -days * p.LateRenewalPenaltyPerDayINR
-		r.Message = fmt.Sprintf(
-			"Expired %s ago. Operating on an expired licence is an offence, and a late renewal carries an indicative penalty of %s a day, about %s so far.",
-			plural(-days, "day"), FormatINR(float64(p.LateRenewalPenaltyPerDayINR)), FormatINR(float64(r.PenaltyINR)))
-	case days == 0:
-		r.Level = AlertCritical
-		r.Message = "Expires today. This is the last day the licence is valid."
+		d.Level = AlertOverdue
 	case days <= p.AlertCriticalDays:
-		r.Level = AlertCritical
-		r.Message = fmt.Sprintf("%s left. File the renewal today.", plural(days, "day"))
+		d.Level = AlertCritical
 	case days <= p.AlertWarningDays:
-		r.Level = AlertWarning
-		r.Message = fmt.Sprintf("%s left. The renewal is expected to be filed before expiry, so file it now.", plural(days, "day"))
+		d.Level = AlertWarning
 	case days <= p.AlertNoticeDays:
-		r.Level = AlertNotice
-		r.Message = fmt.Sprintf("%s left. Start gathering the renewal documents.", plural(days, "day"))
+		d.Level = AlertNotice
 	default:
-		r.Level = AlertOK
-		r.Message = fmt.Sprintf("%s left. Nothing to do yet.", plural(days, "day"))
+		d.Level = AlertOK
 	}
-	r.LevelName = r.Level.Name()
-	return r
+	d.LevelName = d.Level.Name()
+
+	left := plural(days, "day") + " left. "
+	if days == 0 {
+		left = "Due today. "
+	}
+	ago := plural(-days, "day") + " ago"
+	switch {
+	case kind == DueFee && days < 0:
+		d.Message = "The annual fee was due " + ago + ". If it is not paid, the licence or registration counts as suspended and no food business may be done until it is. If you have paid, save the next due date FoSCoS shows."
+	case kind == DueFee:
+		d.Message = left + "Pay the annual fee on FoSCoS by this date. You can pay for any number of years at once."
+	case kind == DueReturn && days < 0:
+		d.Message = "The annual return was due " + ago + ". If it is not filed, the licence counts as suspended and no food business may be done until it is filed with the penalty. If you have filed, save the next due date."
+	case kind == DueReturn:
+		d.Message = left + "File the annual return on FoSCoS by this date."
+	case d.Date < PerpetualRuleFrom && days < 0:
+		d.LevelName = "Ran out"
+		d.Message = "The printed date passed " + ago + ", while licences still ran out on that date. If it was renewed, save the new details. If it was not, do not trade on it: ask on FoSCoS whether you need a fresh application."
+	case days < 0:
+		// Not graded as expired: no FSSAI text settles what an older licence
+		// has to do when its printed date passes under the new rule.
+		d.Level, d.LevelName = AlertCritical, "Check on FoSCoS"
+		d.Message = "The printed date passed " + ago + ". " + olderLicenceText + " Check its status and the fee due date on FoSCoS now."
+	default:
+		if days == 0 {
+			left = "The printed date is today. "
+		}
+		d.Message = left + olderLicenceText + " Check its status and the fee due date on FoSCoS before this date."
+	}
+	return d
 }
+
+// olderLicenceText is what can honestly be said about a printed "valid up to"
+// date since the rule changed.
+const olderLicenceText = "Since 10 March 2026 a licence stays valid until it is suspended, cancelled or surrendered, and FSSAI says renewal is not required. Some advisers say an older licence still needs one last renewal, and no FSSAI text settling that was found."
 
 func plural(n int, word string) string {
 	if n == 1 {
@@ -195,14 +233,30 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
-// Licence is one saved registration or licence being watched for renewal.
+// Licence is one saved registration or licence being watched. Records saved by
+// earlier versions have only ExpiryDate.
 type Licence struct {
 	ID            string      `json:"id"`
 	BusinessName  string      `json:"businessName"`
 	LicenceNumber string      `json:"licenceNumber"`
 	Tier          LicenceTier `json:"tier"`
-	ExpiryDate    string      `json:"expiryDate"`
-	Notes         string      `json:"notes"`
+	// IssueDate decides whether the licence has an expiry date at all.
+	IssueDate string `json:"issueDate,omitempty"`
+	// ExpiryDate is the "valid up to" date printed on a licence issued before
+	// 1 April 2026. Later ones have none.
+	ExpiryDate string `json:"expiryDate"`
+	// FeeDueDate and ReturnDueDate are the next due dates the user read off
+	// FoSCoS. The return date stays empty for those who do not file.
+	FeeDueDate    string `json:"feeDueDate,omitempty"`
+	ReturnDueDate string `json:"returnDueDate,omitempty"`
+	Notes         string `json:"notes"`
+}
+
+// HasNoExpiry reports whether the licence was issued on or after 1 April 2026,
+// and so has no expiry date.
+func (l Licence) HasNoExpiry() bool {
+	issued, err := ParseDate(l.IssueDate)
+	return err == nil && issued.Format(DateLayout) >= NoExpiryIssuedFrom
 }
 
 // ErrInvalidLicence reports a saved licence that cannot be watched.
@@ -215,8 +269,19 @@ func (l Licence) Validate() error {
 	if strings.TrimSpace(l.BusinessName) == "" {
 		return fmt.Errorf("%w: a business name is needed", ErrInvalidLicence)
 	}
-	if _, err := ParseDate(l.ExpiryDate); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidLicence, err)
+	for _, raw := range []string{l.IssueDate, l.ExpiryDate, l.FeeDueDate, l.ReturnDueDate} {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		if _, err := ParseDate(raw); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidLicence, err)
+		}
+	}
+	switch printed := strings.TrimSpace(l.ExpiryDate) != ""; {
+	case l.HasNoExpiry() && printed:
+		return fmt.Errorf("%w: a licence issued on or after 1 April 2026 has no expiry date; leave \"valid up to\" empty and save the annual fee due date instead", ErrInvalidLicence)
+	case !l.HasNoExpiry() && !printed:
+		return fmt.Errorf("%w: enter the issue date, or the \"valid up to\" date if the licence was issued before 1 April 2026", ErrInvalidLicence)
 	}
 	if l.Tier < TierBasicRegistration || l.Tier > TierCentralLicence {
 		return fmt.Errorf("%w: %v", ErrInvalidLicence, ErrUnknownTier)
@@ -248,55 +313,84 @@ func NormalizeLicenceNumber(s string) string {
 	return b.String()
 }
 
-// WatchItem pairs a saved licence with how its renewal stands today.
+// WatchItem pairs a saved licence with how its dates stand today.
 type WatchItem struct {
 	Licence Licence `json:"licence"`
-	Renewal Renewal `json:"renewal"`
+	// Next is the most urgent date.
+	Next Due `json:"next"`
+	// Messages says what to do about every date, and names the dates that are
+	// missing, the most urgent first.
+	Messages []string `json:"messages"`
 }
 
 // Watchlist grades every saved licence as of a given day and sorts the list by
-// urgency, using the published indicative thresholds.
+// urgency, using the default alert thresholds.
 func Watchlist(ls []Licence, asOf time.Time) []WatchItem {
 	return WatchlistWith(DefaultParams(), ls, asOf)
 }
 
+// watch grades every date one licence carries.
+func watch(p Params, l Licence, asOf time.Time) WatchItem {
+	var dues []Due
+	var unread []string
+	for _, f := range []struct {
+		kind DueKind
+		raw  string
+	}{{DueFee, l.FeeDueDate}, {DueReturn, l.ReturnDueDate}, {DuePrinted, l.ExpiryDate}} {
+		if strings.TrimSpace(f.raw) == "" {
+			continue
+		}
+		date, err := ParseDate(f.raw)
+		if err != nil {
+			unread = append(unread, fmt.Sprintf("%s: the date %q could not be read, so it is not being watched.", f.kind.Label(), f.raw))
+			continue
+		}
+		dues = append(dues, DueStatus(p, f.kind, date, asOf))
+	}
+	slices.SortStableFunc(dues, moreUrgent)
+
+	item := WatchItem{Licence: l, Messages: unread}
+	for _, d := range dues {
+		item.Messages = append(item.Messages, d.KindLabel+": "+d.Message)
+	}
+	if len(dues) > 0 {
+		item.Next = dues[0]
+	}
+	if len(dues) == 0 || len(unread) > 0 {
+		item.Next.Level, item.Next.LevelName = AlertUnknown, "Not watched"
+	}
+	item.Next.AsOf = civil(asOf).Format(DateLayout)
+
+	if strings.TrimSpace(l.FeeDueDate) == "" && item.Next.LevelName != "Ran out" {
+		item.Messages = append(item.Messages, "Annual fee: no due date saved, so nothing here is watching it. A missed fee suspends the licence or registration. Look the date up on FoSCoS and save it with Change.")
+		if item.Next.Level == AlertOK || len(dues)+len(unread) == 0 {
+			item.Next.LevelName = "Fee date missing"
+		}
+	}
+	if strings.TrimSpace(l.ReturnDueDate) == "" && l.Tier != TierBasicRegistration {
+		item.Messages = append(item.Messages, "Annual return: no due date saved. If you make, repack, relabel or import food you file one by 31 May each year.")
+	}
+	return item
+}
+
+// moreUrgent orders dates by alert level, then by the days left.
+func moreUrgent(a, b Due) int {
+	return cmp.Or(cmp.Compare(b.Level, a.Level), cmp.Compare(a.DaysRemaining, b.DaysRemaining))
+}
+
 // WatchlistWith grades and sorts the saved licences against a caller-supplied
-// threshold set. The most overdue licence comes first, then the soonest to
-// expire; a licence whose expiry date cannot be read is listed last so it
+// threshold set. The most urgent licence comes first; one with a date that
+// cannot be read, or with no date at all, is listed last and marked so that it
 // cannot quietly look safe.
 func WatchlistWith(p Params, ls []Licence, asOf time.Time) []WatchItem {
 	out := make([]WatchItem, 0, len(ls))
 	for _, l := range ls {
-		item := WatchItem{Licence: l}
-		expiry, err := ParseDate(l.ExpiryDate)
-		if err != nil {
-			item.Renewal = Renewal{
-				ExpiryDate: l.ExpiryDate,
-				AsOf:       civil(asOf).Format(DateLayout),
-				Level:      AlertUnknown,
-				LevelName:  AlertUnknown.Name(),
-				Message:    "The expiry date could not be read, so this licence is not being watched.",
-			}
-		} else {
-			item.Renewal = RenewalStatusWith(p, expiry, asOf)
-		}
-		out = append(out, item)
+		out = append(out, watch(p, l, asOf))
 	}
 	slices.SortStableFunc(out, func(a, b WatchItem) int {
-		au, bu := a.Renewal.Level == AlertUnknown, b.Renewal.Level == AlertUnknown
-		if au != bu {
-			if au {
-				return 1
-			}
-			return -1
-		}
-		if c := cmp.Compare(a.Renewal.DaysRemaining, b.Renewal.DaysRemaining); c != 0 {
-			return c
-		}
-		if c := strings.Compare(a.Licence.BusinessName, b.Licence.BusinessName); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Licence.ID, b.Licence.ID)
+		return cmp.Or(moreUrgent(a.Next, b.Next),
+			strings.Compare(a.Licence.BusinessName, b.Licence.BusinessName),
+			strings.Compare(a.Licence.ID, b.Licence.ID))
 	})
 	return out
 }

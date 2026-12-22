@@ -1,1 +1,11 @@
 :root{--tool:#c2410c}
+
+/* The licence table does not fit a phone in five columns, so each licence
+   becomes a block there. */
+@media (max-width: 620px) {
+  .watchtable, .watchtable tbody, .watchtable tr, .watchtable td { display: block; }
+  .watchtable thead { display: none; }
+  .watchtable .watch td { border-bottom: none; padding: 4px; }
+  .watchtable .watch td.num { text-align: left; }
+  .watchtable .watch td.num::before { content: "Days: "; }
+}

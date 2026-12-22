@@ -1,6 +1,6 @@
 // Command fssai-license-navigator serves a small local web tool that works out
-// which FSSAI licence tier a food business needs and watches the expiry dates
-// of the licences it already holds.
+// which FSSAI licence tier a food business needs and watches the annual fee and
+// return dates of the licences it already holds.
 //
 // It is one binary with no dependencies. The user interface is embedded in the
 // binary, it listens on the loopback address only, it stores everything in a
@@ -63,8 +63,11 @@ func main() {
 type document struct {
 	Version int `json:"version"`
 	// Params is present only when the user has overridden a published figure.
-	Params   *fssai.Params   `json:"params,omitempty"`
-	Licences []fssai.Licence `json:"licences"`
+	Params *fssai.Params `json:"params,omitempty"`
+	// Retired holds saved figures from before the March 2026 rule changes that
+	// no rule uses any more. They stay until the user takes the current ones.
+	Retired  map[string]float64 `json:"retiredFigures,omitempty"`
+	Licences []fssai.Licence    `json:"licences"`
 }
 
 // store keeps the document in memory and writes it back atomically.
@@ -102,14 +105,42 @@ func openStore(path string) (*store, error) {
 		doc.Licences = []fssai.Licence{}
 	}
 	if doc.Params != nil {
+		if err := readParams(raw, &doc); err != nil {
+			return nil, fmt.Errorf("cannot read the saved figures: %w", err)
+		}
 		if err := doc.Params.Validate(); err != nil {
 			log.Printf("ignoring the stored thresholds and using the published ones: %v", err)
-			doc.Params = nil
+			doc.Params, doc.Retired = nil, nil
 		}
 	}
 	doc.Version = storeVersion
 	s.doc = doc
 	return s, nil
+}
+
+// readParams reads the saved figures over the published ones, so that a figure
+// an earlier version did not save is the published one and not zero, and sets
+// aside the saved figures no rule uses any more.
+func readParams(raw []byte, doc *document) error {
+	var saved struct {
+		Params json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		return err
+	}
+	p := fssai.DefaultParams()
+	if err := json.Unmarshal(saved.Params, &p); err != nil {
+		return err
+	}
+	all := map[string]float64{}
+	if err := json.Unmarshal(saved.Params, &all); err != nil {
+		return err
+	}
+	doc.Params = &p
+	if old := fssai.RetiredFigures(all); old != nil {
+		doc.Retired = old
+	}
+	return nil
 }
 
 // params returns the figure set in force: the user's overrides when they are
@@ -133,6 +164,32 @@ func (s *store) overridden() bool {
 	return s.doc.Params != nil
 }
 
+// outdated lists the saved figures that the March 2026 rule changes overtook.
+func (s *store) outdated() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.doc.Params == nil {
+		return []string{}
+	}
+	return append([]string{}, fssai.OutdatedNotice(*s.doc.Params, s.doc.Retired)...)
+}
+
+// takeCurrentBands replaces only the figures the notice names and keeps every
+// other figure the user saved.
+func (s *store) takeCurrentBands() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.paramsLocked().WithCurrentBands()
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	s.doc.Params, s.doc.Retired = &p, nil
+	if p == fssai.DefaultParams() {
+		s.doc.Params = nil
+	}
+	return s.saveLocked()
+}
+
 func (s *store) licences() []fssai.Licence {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -148,6 +205,9 @@ func (s *store) addLicence(l fssai.Licence) (fssai.Licence, error) {
 	l.BusinessName = strings.TrimSpace(l.BusinessName)
 	l.LicenceNumber = fssai.NormalizeLicenceNumber(l.LicenceNumber)
 	l.Notes = strings.TrimSpace(l.Notes)
+	for _, d := range []*string{&l.IssueDate, &l.ExpiryDate, &l.FeeDueDate, &l.ReturnDueDate} {
+		*d = strings.TrimSpace(*d)
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -192,14 +252,14 @@ func (s *store) setParams(p fssai.Params) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.doc.Params = &p
+	s.doc.Params, s.doc.Retired = &p, nil
 	return s.saveLocked()
 }
 
 func (s *store) resetParams() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.doc.Params = nil
+	s.doc.Params, s.doc.Retired = nil, nil
 	return s.saveLocked()
 }
 
@@ -287,8 +347,8 @@ func newServer(st *store) http.Handler {
 			"params":     p,
 			"defaults":   fssai.DefaultParams(),
 			"overridden": st.overridden(),
+			"outdated":   st.outdated(),
 			"activities": activities,
-			"units":      []option{{Key: string(fssai.UnitKgPerDay), Label: "kg per day"}, {Key: string(fssai.UnitMTPerDay), Label: "tonnes per day"}},
 			"tiers": []option{
 				{Key: fssai.TierBasicRegistration.Slug(), Label: fssai.TierBasicRegistration.Name()},
 				{Key: fssai.TierStateLicence.Slug(), Label: fssai.TierStateLicence.Name()},
@@ -385,7 +445,15 @@ func newServer(st *store) http.Handler {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"params": st.params(), "overridden": st.overridden()})
+		writeJSON(w, http.StatusOK, paramsBody(st))
+	})
+
+	mux.HandleFunc("POST /api/params/current", func(w http.ResponseWriter, r *http.Request) {
+		if err := st.takeCurrentBands(); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, paramsBody(st))
 	})
 
 	mux.HandleFunc("DELETE /api/params", func(w http.ResponseWriter, r *http.Request) {
@@ -393,10 +461,14 @@ func newServer(st *store) http.Handler {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"params": st.params(), "overridden": st.overridden()})
+		writeJSON(w, http.StatusOK, paramsBody(st))
 	})
 
 	return withGuards(mux)
+}
+
+func paramsBody(st *store) map[string]any {
+	return map[string]any{"params": st.params(), "overridden": st.overridden(), "outdated": st.outdated()}
 }
 
 func writeLicences(w http.ResponseWriter, st *store, asOf time.Time) {
@@ -474,15 +546,6 @@ func inputFromQuery(q map[string][]string) (fssai.Input, error) {
 	if in.AnnualTurnoverINR, err = num("turnover"); err != nil {
 		return in, err
 	}
-	if in.ProductionCapacityPerDay, err = num("capacity"); err != nil {
-		return in, err
-	}
-	if in.DairyLitresPerDay, err = num("dairy"); err != nil {
-		return in, err
-	}
-	if in.DairyMilkSolidsMTPerYear, err = num("solids"); err != nil {
-		return in, err
-	}
 
 	activity := get("activity")
 	if activity == "" {
@@ -493,12 +556,6 @@ func inputFromQuery(q map[string][]string) (fssai.Input, error) {
 		return in, err
 	}
 	in.Activity = a
-
-	unit, err := fssai.ParseCapacityUnit(get("unit"))
-	if err != nil {
-		return in, err
-	}
-	in.CapacityUnit = unit
 
 	in.StatesOfOperation = 1
 	if raw := get("states"); raw != "" {
@@ -513,7 +570,11 @@ func inputFromQuery(q map[string][]string) (fssai.Input, error) {
 	in.IsExporter = flagOf("exporter")
 	in.IsEcommerce = flagOf("ecommerce")
 	in.Is100PctExportOriented = flagOf("eou")
+	in.ExportsOffStandard = flagOf("offstandard")
+	in.MakesSpecialFood = flagOf("special")
 	in.OperatesAtAirportOrSeaport = flagOf("port")
+	in.AtCentralGovtPremises = flagOf("agency")
+	in.AtRailwayStation = flagOf("rail")
 
 	if err := in.Validate(); err != nil {
 		return in, err

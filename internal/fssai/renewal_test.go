@@ -69,120 +69,79 @@ func TestDaysBetweenIgnoresTheClock(t *testing.T) {
 	}
 }
 
-func TestRenewalStatusBoundaries(t *testing.T) {
+func TestDueStatusBoundaries(t *testing.T) {
 	asOf := day("2026-11-24")
 	tests := []struct {
-		name        string
-		expiry      string
-		wantDays    int
-		wantLevel   AlertLevel
-		wantOverdue bool
-		wantPenalty int
+		name      string
+		due       string
+		wantDays  int
+		wantLevel AlertLevel
 	}{
-		{"well in date", "2027-06-30", 218, AlertOK, false, 0},
-		{"one day past the notice threshold", "2027-02-23", 91, AlertOK, false, 0},
-		{"exactly on the notice threshold", "2027-02-22", 90, AlertNotice, false, 0},
-		{"one day past the warning threshold", "2026-12-25", 31, AlertNotice, false, 0},
-		{"exactly on the warning threshold", "2026-12-24", 30, AlertWarning, false, 0},
-		{"one day past the critical threshold", "2026-12-02", 8, AlertWarning, false, 0},
-		{"exactly on the critical threshold", "2026-12-01", 7, AlertCritical, false, 0},
-		{"tomorrow", "2026-11-25", 1, AlertCritical, false, 0},
-		{"expires today, still valid", "2026-11-24", 0, AlertCritical, false, 0},
-		{"expired yesterday", "2026-11-23", -1, AlertOverdue, true, 100},
-		{"expired a week ago", "2026-11-17", -7, AlertOverdue, true, 700},
-		{"expired forty-five days ago", "2026-10-10", -45, AlertOverdue, true, 4500},
-		{"expired a year ago", "2025-11-24", -365, AlertOverdue, true, 36500},
+		{"far off", "2027-06-30", 218, AlertOK},
+		{"one day past the notice threshold", "2027-02-23", 91, AlertOK},
+		{"exactly on the notice threshold", "2027-02-22", 90, AlertNotice},
+		{"one day past the warning threshold", "2026-12-25", 31, AlertNotice},
+		{"exactly on the warning threshold", "2026-12-24", 30, AlertWarning},
+		{"one day past the critical threshold", "2026-12-02", 8, AlertWarning},
+		{"exactly on the critical threshold", "2026-12-01", 7, AlertCritical},
+		{"due today is still in time", "2026-11-24", 0, AlertCritical},
+		{"due yesterday", "2026-11-23", -1, AlertOverdue},
+		{"a year late", "2025-11-24", -365, AlertOverdue},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := RenewalStatus(day(tt.expiry), asOf)
-			if r.DaysRemaining != tt.wantDays {
-				t.Errorf("DaysRemaining = %d, want %d", r.DaysRemaining, tt.wantDays)
-			}
-			if r.Level != tt.wantLevel {
-				t.Errorf("Level = %v, want %v", r.Level, tt.wantLevel)
-			}
-			if r.LevelName != tt.wantLevel.Name() {
-				t.Errorf("LevelName = %q, want %q", r.LevelName, tt.wantLevel.Name())
-			}
-			if r.Overdue != tt.wantOverdue {
-				t.Errorf("Overdue = %v, want %v", r.Overdue, tt.wantOverdue)
-			}
-			if r.PenaltyINR != tt.wantPenalty {
-				t.Errorf("PenaltyINR = %d, want %d", r.PenaltyINR, tt.wantPenalty)
-			}
-			if r.ExpiryDate != tt.expiry {
-				t.Errorf("ExpiryDate = %q, want %q", r.ExpiryDate, tt.expiry)
-			}
-			if r.AsOf != "2026-11-24" {
-				t.Errorf("AsOf = %q, want 2026-11-24", r.AsOf)
-			}
-			if strings.TrimSpace(r.Message) == "" {
-				t.Error("Message is empty")
+			for _, kind := range []DueKind{DueFee, DueReturn} {
+				d := DueStatus(DefaultParams(), kind, day(tt.due), asOf)
+				if d.DaysRemaining != tt.wantDays || d.Level != tt.wantLevel || d.LevelName != tt.wantLevel.Name() {
+					t.Errorf("%s: %d days at %v (%s), want %d at %v", kind, d.DaysRemaining, d.Level, d.LevelName, tt.wantDays, tt.wantLevel)
+				}
+				if d.Date != tt.due || d.AsOf != "2026-11-24" {
+					t.Errorf("%s: dates = %q, %q", kind, d.Date, d.AsOf)
+				}
+				if late := strings.Contains(d.Message, "counts as suspended"); late != (tt.wantDays < 0) {
+					t.Errorf("%s: suspension warning = %v in %q", kind, late, d.Message)
+				}
+				if strings.Contains(d.Message, "₹") {
+					t.Errorf("%s: no late-fee amount is known, yet the message prints one: %q", kind, d.Message)
+				}
 			}
 		})
 	}
 }
 
-func TestRenewalStatusMessageWording(t *testing.T) {
-	asOf := day("2026-11-24")
-	tests := []struct {
-		expiry string
-		want   string
-	}{
-		{"2026-11-25", "1 day left"},
-		{"2026-11-26", "2 days left"},
-		{"2026-11-24", "Expires today"},
-		{"2026-11-23", "Expired 1 day ago"},
-		{"2026-11-22", "Expired 2 days ago"},
-		{"2026-10-10", "₹4,500 so far"},
+// TestPrintedDateAcrossTheRuleChange checks the last day of the old rule and
+// the first day of the new one: until 9 March 2026 a licence ran out on its
+// printed date, from 10 March 2026 it does not.
+func TestPrintedDateAcrossTheRuleChange(t *testing.T) {
+	asOf := day("2026-12-22")
+	old := DueStatus(DefaultParams(), DuePrinted, day("2026-03-09"), asOf)
+	if old.Level != AlertOverdue || old.LevelName != "Ran out" || !strings.Contains(old.Message, "do not trade on it") {
+		t.Errorf("9 March 2026 = %+v, want it to have run out", old)
 	}
-	for _, tt := range tests {
-		t.Run(tt.expiry, func(t *testing.T) {
-			got := RenewalStatus(day(tt.expiry), asOf).Message
-			if !strings.Contains(got, tt.want) {
-				t.Errorf("message %q does not contain %q", got, tt.want)
-			}
-		})
+	for _, date := range []string{"2026-03-10", "2026-12-21"} {
+		now := DueStatus(DefaultParams(), DuePrinted, day(date), asOf)
+		if now.Level != AlertCritical || now.LevelName != "Check on FoSCoS" {
+			t.Errorf("%s = %v (%s), want a check on FoSCoS and not overdue", date, now.Level, now.LevelName)
+		}
+		if strings.Contains(strings.ToLower(now.Message), "expired") {
+			t.Errorf("%s must not be called expired: %q", date, now.Message)
+		}
 	}
-}
-
-func TestRenewalStatusAcrossALeapDay(t *testing.T) {
-	// The licence expires on the leap day itself.
-	r := RenewalStatus(day("2028-02-29"), day("2028-02-01"))
-	if r.DaysRemaining != 28 {
-		t.Errorf("DaysRemaining = %d, want 28", r.DaysRemaining)
-	}
-	// The same span in a common year is one day shorter.
-	common := RenewalStatus(day("2027-03-01"), day("2027-02-01"))
-	if common.DaysRemaining != 28 {
-		t.Errorf("DaysRemaining in a common year = %d, want 28", common.DaysRemaining)
-	}
-	leap := RenewalStatus(day("2028-03-01"), day("2028-02-01"))
-	if leap.DaysRemaining != 29 {
-		t.Errorf("DaysRemaining in a leap year = %d, want 29", leap.DaysRemaining)
+	ahead := DueStatus(DefaultParams(), DuePrinted, day("2027-01-01"), asOf)
+	if ahead.Level != AlertWarning || !strings.Contains(ahead.Message, "Check its status and the fee due date on FoSCoS") {
+		t.Errorf("a printed date ahead = %+v", ahead)
 	}
 }
 
-func TestRenewalStatusWithOverriddenThresholds(t *testing.T) {
-	asOf := day("2026-11-24")
-	expiry := day("2026-12-04") // ten days out
-
-	if got := RenewalStatus(expiry, asOf).Level; got != AlertWarning {
-		t.Fatalf("with the published thresholds: Level = %v, want Warning", got)
+func TestDueStatusWithOverriddenThresholds(t *testing.T) {
+	asOf, due := day("2026-11-24"), day("2026-12-04") // ten days out
+	if got := DueStatus(DefaultParams(), DueFee, due, asOf).Level; got != AlertWarning {
+		t.Fatalf("with the default thresholds: Level = %v, want Warning", got)
 	}
-
 	p := DefaultParams()
 	p.AlertCriticalDays = 14
-	if got := RenewalStatusWith(p, expiry, asOf).Level; got != AlertCritical {
+	if got := DueStatus(p, DueFee, due, asOf).Level; got != AlertCritical {
 		t.Errorf("with a fourteen-day critical threshold: Level = %v, want Critical", got)
-	}
-
-	p = DefaultParams()
-	p.LateRenewalPenaltyPerDayINR = 250
-	overdue := RenewalStatusWith(p, day("2026-11-14"), asOf)
-	if overdue.PenaltyINR != 2_500 {
-		t.Errorf("PenaltyINR = %d, want 2500 at the overridden rate", overdue.PenaltyINR)
 	}
 }
 
@@ -297,7 +256,13 @@ func TestLicenceValidate(t *testing.T) {
 		{"spaces in the number are stripped", func(l *Licence) { l.LicenceNumber = "1234 5678 9012 34" }, false},
 		{"hyphens in the number are stripped", func(l *Licence) { l.LicenceNumber = "12345678-901234" }, false},
 		{"no business name", func(l *Licence) { l.BusinessName = "   " }, true},
-		{"no expiry date", func(l *Licence) { l.ExpiryDate = "" }, true},
+		{"no date at all", func(l *Licence) { l.ExpiryDate = "" }, true},
+		{"issued on the last old day, no printed date", func(l *Licence) { l.ExpiryDate, l.IssueDate = "", "2026-03-31" }, true},
+		{"issued on the last old day, printed date", func(l *Licence) { l.IssueDate = "2026-03-31" }, false},
+		{"issued on the first new day, no printed date", func(l *Licence) { l.ExpiryDate, l.IssueDate = "", "2026-04-01" }, false},
+		{"issued on the first new day, printed date", func(l *Licence) { l.IssueDate = "2026-04-01" }, true},
+		{"an impossible fee date", func(l *Licence) { l.FeeDueDate = "2027-02-30" }, true},
+		{"an impossible return date", func(l *Licence) { l.ReturnDueDate = "31 May" }, true},
 		{"an impossible expiry date", func(l *Licence) { l.ExpiryDate = "2027-02-29" }, true},
 		{"a short licence number", func(l *Licence) { l.LicenceNumber = "1234" }, true},
 		{"a long licence number", func(l *Licence) { l.LicenceNumber = "123456789012345" }, true},
@@ -362,14 +327,40 @@ func TestWatchlistSortsByUrgency(t *testing.T) {
 				i, got[i].Licence.ID, got[i].Licence.BusinessName, want)
 		}
 	}
-	if got[len(got)-1].Renewal.Level != AlertUnknown {
-		t.Errorf("the unreadable date should be graded Unknown, got %v", got[len(got)-1].Renewal.Level)
+	last := got[len(got)-1]
+	if last.Next.Level != AlertUnknown || last.Next.LevelName != "Not watched" || !strings.Contains(last.Messages[0], "could not be read") {
+		t.Errorf("the unreadable date should be marked as not watched, got %+v", last)
 	}
-	if !strings.Contains(got[len(got)-1].Renewal.Message, "could not be read") {
-		t.Errorf("the unreadable date should say so: %q", got[len(got)-1].Renewal.Message)
+	if got[0].Next.LevelName != "Ran out" || got[1].Next.LevelName != "Check on FoSCoS" {
+		t.Errorf("printed dates before and after the rule change = %q, %q", got[0].Next.LevelName, got[1].Next.LevelName)
 	}
-	if !got[0].Renewal.Overdue || !got[1].Renewal.Overdue {
-		t.Error("the two expired licences should come first and be marked overdue")
+}
+
+func TestWatchShowsTheMostUrgentDateAndNamesMissingOnes(t *testing.T) {
+	asOf := day("2027-06-02")
+	l := Licence{ID: "a", BusinessName: "A", Tier: TierStateLicence, IssueDate: "2026-05-01",
+		FeeDueDate: "2027-12-31", ReturnDueDate: "2027-05-31"}
+	got := Watchlist([]Licence{l}, asOf)[0]
+	if got.Next.Kind != DueReturn || got.Next.Level != AlertOverdue || len(got.Messages) != 2 {
+		t.Errorf("a missed return should come first: %+v", got)
+	}
+
+	// Without a fee date nothing may read as in order.
+	l.FeeDueDate, l.ReturnDueDate = "", "2028-05-31"
+	got = Watchlist([]Licence{l}, asOf)[0]
+	if got.Next.LevelName != "Fee date missing" || !strings.Contains(strings.Join(got.Messages, " "), "no due date saved") {
+		t.Errorf("a missing fee date should be named: %+v", got)
+	}
+	l.ReturnDueDate = ""
+	got = Watchlist([]Licence{l}, asOf)[0]
+	if got.Next.Level != AlertUnknown || got.Next.LevelName != "Fee date missing" || got.Next.Date != "" {
+		t.Errorf("a licence with no dates should not look watched: %+v", got)
+	}
+
+	// A Registration holder does not file the return, so it is not mentioned.
+	reg := Watchlist([]Licence{{ID: "b", BusinessName: "B", Tier: TierBasicRegistration, IssueDate: "2026-05-01", FeeDueDate: "2028-04-30"}}, asOf)[0]
+	if reg.Next.Level != AlertOK || len(reg.Messages) != 1 {
+		t.Errorf("a registration with its fee date = %+v", reg)
 	}
 }
 

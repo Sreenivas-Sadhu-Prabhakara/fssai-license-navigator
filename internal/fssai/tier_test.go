@@ -13,7 +13,6 @@ func base() Input {
 	return Input{
 		AnnualTurnoverINR: 500_000,
 		Activity:          ActivityTrader,
-		CapacityUnit:      UnitKgPerDay,
 		StatesOfOperation: 1,
 	}
 }
@@ -30,128 +29,14 @@ func TestTierThresholds(t *testing.T) {
 		in   Input
 		want LicenceTier
 	}{
-		{
-			"petty trader well under every ceiling",
-			base(),
-			TierBasicRegistration,
-		},
-		{
-			"turnover exactly at the petty ceiling stays petty",
-			withInput(func(in *Input) { in.AnnualTurnoverINR = PettyFBOTurnoverCeilingINR }),
-			TierBasicRegistration,
-		},
-		{
-			"one rupee over the petty ceiling needs a state licence",
-			withInput(func(in *Input) { in.AnnualTurnoverINR = PettyFBOTurnoverCeilingINR + 1 }),
-			TierStateLicence,
-		},
-		{
-			"turnover exactly at twenty crore is still a state licence",
-			withInput(func(in *Input) { in.AnnualTurnoverINR = StateLicenceTurnoverCeilingINR }),
-			TierStateLicence,
-		},
-		{
-			"one rupee over twenty crore needs a central licence",
-			withInput(func(in *Input) { in.AnnualTurnoverINR = StateLicenceTurnoverCeilingINR + 1 }),
-			TierCentralLicence,
-		},
-		{
-			"zero turnover and nothing else declared is a registration",
-			withInput(func(in *Input) { in.AnnualTurnoverINR = 0 }),
-			TierBasicRegistration,
-		},
-		{
-			"food capacity exactly at the petty ceiling stays petty",
-			withInput(func(in *Input) { in.ProductionCapacityPerDay = PettyFBOCapacityKgPerDay }),
-			TierBasicRegistration,
-		},
-		{
-			"one kilo over the petty capacity ceiling needs a state licence",
-			withInput(func(in *Input) { in.ProductionCapacityPerDay = PettyFBOCapacityKgPerDay + 1 }),
-			TierStateLicence,
-		},
-		{
-			"two tonnes a day in kilos is still a state licence",
-			withInput(func(in *Input) {
-				in.Activity = ActivityManufacturer
-				in.ProductionCapacityPerDay = 2000
-				in.CapacityUnit = UnitKgPerDay
-			}),
-			TierStateLicence,
-		},
-		{
-			"one kilo over two tonnes a day needs a central licence",
-			withInput(func(in *Input) {
-				in.Activity = ActivityManufacturer
-				in.ProductionCapacityPerDay = 2001
-				in.CapacityUnit = UnitKgPerDay
-			}),
-			TierCentralLicence,
-		},
-		{
-			"two tonnes a day declared in tonnes is still a state licence",
-			withInput(func(in *Input) {
-				in.Activity = ActivityManufacturer
-				in.ProductionCapacityPerDay = StateCeilingFoodMTPerDay
-				in.CapacityUnit = UnitMTPerDay
-			}),
-			TierStateLicence,
-		},
-		{
-			"above two tonnes a day declared in tonnes needs a central licence",
-			withInput(func(in *Input) {
-				in.Activity = ActivityManufacturer
-				in.ProductionCapacityPerDay = StateCeilingFoodMTPerDay + 0.5
-				in.CapacityUnit = UnitMTPerDay
-			}),
-			TierCentralLicence,
-		},
-		{
-			"milk exactly at the petty dairy ceiling stays petty",
-			withInput(func(in *Input) { in.DairyLitresPerDay = DairyBasicCeilingLitresPerDay }),
-			TierBasicRegistration,
-		},
-		{
-			"milk just over the petty dairy ceiling needs a state licence even on a tiny turnover",
-			withInput(func(in *Input) { in.DairyLitresPerDay = DairyBasicCeilingLitresPerDay + 1 }),
-			TierStateLicence,
-		},
-		{
-			"milk in the middle of the state dairy band is a state licence",
-			withInput(func(in *Input) { in.DairyLitresPerDay = 3_000 }),
-			TierStateLicence,
-		},
-		{
-			"milk exactly at fifty thousand litres a day is still a state licence",
-			withInput(func(in *Input) { in.DairyLitresPerDay = StateCeilingDairyLitresPerDay }),
-			TierStateLicence,
-		},
-		{
-			"milk over fifty thousand litres a day needs a central licence",
-			withInput(func(in *Input) { in.DairyLitresPerDay = StateCeilingDairyLitresPerDay + 1 }),
-			TierCentralLicence,
-		},
-		{
-			"milk solids exactly at the annual ceiling is still a state licence",
-			withInput(func(in *Input) {
-				in.DairyLitresPerDay = 20_000
-				in.DairyMilkSolidsMTPerYear = StateCeilingMilkSolidsMTPerYear
-			}),
-			TierStateLicence,
-		},
-		{
-			"milk solids over the annual ceiling needs a central licence",
-			withInput(func(in *Input) {
-				in.DairyLitresPerDay = 20_000
-				in.DairyMilkSolidsMTPerYear = StateCeilingMilkSolidsMTPerYear + 1
-			}),
-			TierCentralLicence,
-		},
-		{
-			"milk solids alone cannot lift a petty operator, because the petty ceiling is written in litres a day",
-			withInput(func(in *Input) { in.DairyMilkSolidsMTPerYear = 40 }),
-			TierBasicRegistration,
-		},
+		{"small trader", base(), TierBasicRegistration},
+		{"zero turnover", withInput(func(in *Input) { in.AnnualTurnoverINR = 0 }), TierBasicRegistration},
+		{"above the old twelve lakh limit", withInput(func(in *Input) { in.AnnualTurnoverINR = 3_000_000 }), TierBasicRegistration},
+		{"exactly 1.5 crore", withInput(func(in *Input) { in.AnnualTurnoverINR = 15_000_000 }), TierBasicRegistration},
+		{"one rupee over 1.5 crore", withInput(func(in *Input) { in.AnnualTurnoverINR = 15_000_001 }), TierStateLicence},
+		{"above the old twenty crore limit", withInput(func(in *Input) { in.AnnualTurnoverINR = 300_000_000 }), TierStateLicence},
+		{"exactly 50 crore", withInput(func(in *Input) { in.AnnualTurnoverINR = 500_000_000 }), TierStateLicence},
+		{"one rupee over 50 crore", withInput(func(in *Input) { in.AnnualTurnoverINR = 500_000_001 }), TierCentralLicence},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -159,6 +44,92 @@ func TestTierThresholds(t *testing.T) {
 				t.Errorf("Tier() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestTierByKindOfBusiness checks the FoSCoS list of 1 April 2026 kind by kind,
+// in the lower, middle and upper turnover band.
+func TestTierByKindOfBusiness(t *testing.T) {
+	const R, S, C = TierBasicRegistration, TierStateLicence, TierCentralLicence
+	tests := []struct {
+		name string
+		set  func(in *Input)
+		want [3]LicenceTier
+		warn [3]bool
+		fee  [3]int
+	}{
+		{"manufacturer", func(in *Input) { in.Activity = ActivityManufacturer }, [3]LicenceTier{R, S, C}, [3]bool{}, [3]int{100, 5000, 7500}},
+		{"dairy or meat processor", func(in *Input) { in.Activity = ActivityProcessor }, [3]LicenceTier{R, S, C}, [3]bool{}, [3]int{100, 5000, 7500}},
+		{"mill", func(in *Input) { in.Activity = ActivityMill }, [3]LicenceTier{S, S, S}, [3]bool{true, false, false}, [3]int{5000, 5000, 5000}},
+		{"restaurant", func(in *Input) { in.Activity = ActivityRestaurant }, [3]LicenceTier{R, S, C}, [3]bool{}, [3]int{100, 5000, 7500}},
+		{"caterer", func(in *Input) { in.Activity = ActivityCaterer }, [3]LicenceTier{S, S, C}, [3]bool{}, [3]int{5000, 5000, 7500}},
+		{"canteen", func(in *Input) { in.Activity = ActivityCanteen }, [3]LicenceTier{R, S, S}, [3]bool{false, false, true}, [3]int{100, 5000, 5000}},
+		{"hotel without stars", func(in *Input) { in.Activity = ActivityHotel }, [3]LicenceTier{R, S, S}, [3]bool{false, false, true}, [3]int{100, 5000, 5000}},
+		{"star hotel", func(in *Input) { in.Activity = ActivityHotelStar }, [3]LicenceTier{S, S, S}, [3]bool{true, false, true}, [3]int{5000, 5000, 5000}},
+		{"five star hotel", func(in *Input) { in.Activity = ActivityHotelFive }, [3]LicenceTier{C, C, C}, [3]bool{}, [3]int{7500, 7500, 7500}},
+		{"hawker", func(in *Input) { in.Activity = ActivityHawker }, [3]LicenceTier{R, S, S}, [3]bool{false, true, true}, [3]int{0, 5000, 5000}},
+		{"storage", func(in *Input) { in.Activity = ActivityStorage }, [3]LicenceTier{R, S, C}, [3]bool{}, [3]int{100, 5000, 7500}},
+		{"supplement maker", func(in *Input) { in.Activity = ActivityManufacturer; in.MakesSpecialFood = true }, [3]LicenceTier{C, C, C}, [3]bool{}, [3]int{7500, 7500, 7500}},
+		{"maker exporting to FSSAI standards", func(in *Input) { in.Activity = ActivityManufacturer; in.IsExporter = true }, [3]LicenceTier{R, S, C}, [3]bool{}, [3]int{100, 5000, 7500}},
+		{"maker exporting off standard", func(in *Input) { in.Activity = ActivityManufacturer; in.ExportsOffStandard = true }, [3]LicenceTier{C, C, C}, [3]bool{}, [3]int{7500, 7500, 7500}},
+		{"trader exporting", func(in *Input) { in.IsExporter = true }, [3]LicenceTier{C, C, C}, [3]bool{}, [3]int{7500, 7500, 7500}},
+		{"caterer at a railway station", func(in *Input) { in.Activity = ActivityCaterer; in.AtRailwayStation = true }, [3]LicenceTier{R, C, C}, [3]bool{}, [3]int{100, 2000, 2000}},
+		{"canteen on Central Government premises", func(in *Input) { in.Activity = ActivityCanteen; in.AtCentralGovtPremises = true }, [3]LicenceTier{R, C, C}, [3]bool{}, [3]int{100, 2000, 2000}},
+		{"store on Central Government premises", func(in *Input) { in.Activity = ActivityStorage; in.AtCentralGovtPremises = true }, [3]LicenceTier{C, C, C}, [3]bool{}, [3]int{7500, 7500, 7500}},
+		{"store at a railway station", func(in *Input) { in.Activity = ActivityStorage; in.AtRailwayStation = true }, [3]LicenceTier{R, S, C}, [3]bool{}, [3]int{100, 5000, 7500}},
+	}
+	for _, tt := range tests {
+		for i, turnover := range []float64{15_000_000, 500_000_000, 500_000_001} {
+			d := Tier(withInput(func(in *Input) { in.AnnualTurnoverINR = turnover; tt.set(in) }))
+			if d.Tier != tt.want[i] || (len(d.Warnings) > 0) != tt.warn[i] || d.FeePerYearINR != tt.fee[i] {
+				t.Errorf("%s at %s = %v, fee %d, warnings %v; want %v, fee %d, warned %v",
+					tt.name, FormatINR(turnover), d.Tier, d.FeePerYearINR, d.Warnings, tt.want[i], tt.fee[i], tt.warn[i])
+			}
+			if len(d.Warnings) > 0 && !strings.Contains(d.Checklist[0].Note, d.Warnings[0]) {
+				t.Errorf("%s: the warning does not reach the exported checklist", tt.name)
+			}
+		}
+	}
+}
+
+func TestCentralRegistrationIsNamed(t *testing.T) {
+	d := Tier(withInput(func(in *Input) { in.Activity = ActivityCanteen; in.AtRailwayStation = true }))
+	if d.TierName != "Central Registration" || d.Form != "Form A" || !strings.Contains(d.Authority, "Central") {
+		t.Errorf("got %q, %q, %q", d.TierName, d.Form, d.Authority)
+	}
+	if !strings.Contains(d.Checklist[0].Document, "Central Registration") {
+		t.Errorf("checklist starts with %q", d.Checklist[0].Document)
+	}
+}
+
+func TestRegisteredStreetVendorIsDeemedRegistered(t *testing.T) {
+	d := Tier(withInput(func(in *Input) { in.Activity = ActivityStreetVendor }))
+	if !d.Deemed || d.TierName != "Deemed registered" || d.FeePerYearINR != 0 || len(d.Checklist) != 1 {
+		t.Errorf("got %+v", d)
+	}
+	if !containsSubstring(d.Reasons, "Schedule 4") {
+		t.Error("the hygiene rules still apply and should be named")
+	}
+}
+
+func TestSecondStateSaysWhatEachPremisesNeeds(t *testing.T) {
+	d := Tier(withInput(func(in *Input) { in.Activity = ActivityCaterer; in.StatesOfOperation = 2 }))
+	if d.Tier != TierCentralLicence || !containsSubstring(d.Notes, "that is: State Licence.") {
+		t.Errorf("tier %v, notes %v", d.Tier, d.Notes)
+	}
+	// An open point about the premises is not lost behind the head office.
+	mill := Tier(withInput(func(in *Input) { in.Activity = ActivityMill; in.StatesOfOperation = 2 }))
+	if len(mill.Warnings) != 1 {
+		t.Errorf("warnings = %v, want the mill's", mill.Warnings)
+	}
+}
+
+func TestAnswerSaysWhenASavedLimitIsOutOfDate(t *testing.T) {
+	p := DefaultParams()
+	p.PettyFBOTurnoverCeilingINR = OldPettyFBOTurnoverCeilingINR
+	d := TierWith(p, withInput(func(in *Input) { in.AnnualTurnoverINR = 3_000_000 }))
+	if d.Tier != TierStateLicence || !containsSubstring(d.Warnings, "₹12,00,000 is out of date") {
+		t.Errorf("tier %v, warnings %v", d.Tier, d.Warnings)
 	}
 }
 
@@ -175,7 +146,7 @@ func TestTierCentralTriggers(t *testing.T) {
 		{"two states", withInput(func(in *Input) { in.StatesOfOperation = 2 }), "operates in 2 states"},
 		{"many states", withInput(func(in *Input) { in.StatesOfOperation = 9 }), "operates in 9 states"},
 		{"airport or seaport premises", withInput(func(in *Input) { in.OperatesAtAirportOrSeaport = true }), "inside an airport or seaport"},
-		{"turnover over twenty crore", withInput(func(in *Input) { in.AnnualTurnoverINR = 250_000_000 }), "above the ₹20,00,00,000 ceiling"},
+		{"turnover over fifty crore", withInput(func(in *Input) { in.AnnualTurnoverINR = 600_000_000 }), "above the ₹50,00,00,000 ceiling"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -198,7 +169,7 @@ func TestTierCentralTriggers(t *testing.T) {
 
 func TestTierReportsEveryTriggerThatFires(t *testing.T) {
 	in := withInput(func(in *Input) {
-		in.AnnualTurnoverINR = 400_000_000
+		in.AnnualTurnoverINR = 600_000_000
 		in.IsImporter = true
 		in.IsExporter = true
 		in.StatesOfOperation = 4
@@ -249,12 +220,9 @@ func TestTierFoldsActivityIntoTriggers(t *testing.T) {
 
 func TestTierClampsNegativeAnswers(t *testing.T) {
 	in := Input{
-		AnnualTurnoverINR:        -900_000,
-		Activity:                 ActivityRetailer,
-		ProductionCapacityPerDay: -40,
-		DairyLitresPerDay:        -10,
-		DairyMilkSolidsMTPerYear: -1,
-		StatesOfOperation:        -2,
+		AnnualTurnoverINR: -900_000,
+		Activity:          ActivityRetailer,
+		StatesOfOperation: -2,
 	}
 	d := Tier(in)
 	if d.Tier != TierBasicRegistration {
@@ -270,7 +238,7 @@ func TestTierClampsNegativeAnswers(t *testing.T) {
 	}
 }
 
-func TestTierDefaultsMissingActivityAndUnit(t *testing.T) {
+func TestTierDefaultsMissingActivity(t *testing.T) {
 	d := Tier(Input{AnnualTurnoverINR: 100_000})
 	if d.Tier != TierBasicRegistration {
 		t.Errorf("Tier() = %v, want Basic Registration", d.Tier)
@@ -280,21 +248,10 @@ func TestTierDefaultsMissingActivityAndUnit(t *testing.T) {
 	}
 }
 
-func TestTierNotesCapacityOnANonMakingActivity(t *testing.T) {
-	in := withInput(func(in *Input) {
-		in.Activity = ActivityRetailer
-		in.ProductionCapacityPerDay = 60
-	})
-	d := Tier(in)
-	if !containsSubstring(d.Notes, "normally declared only by manufacturing") {
-		t.Errorf("notes %v should flag capacity declared by a retailer", d.Notes)
-	}
-}
-
 func TestTierReasoningChainIsUsable(t *testing.T) {
 	cases := map[string]Input{
 		"basic":   base(),
-		"state":   withInput(func(in *Input) { in.AnnualTurnoverINR = 5_000_000 }),
+		"state":   withInput(func(in *Input) { in.AnnualTurnoverINR = 50_000_000 }),
 		"central": withInput(func(in *Input) { in.IsImporter = true }),
 	}
 	for name, in := range cases {
@@ -324,155 +281,33 @@ func TestTierReasoningChainIsUsable(t *testing.T) {
 	}
 }
 
-func TestTierStateReasonsNameTheFailedPettyMeasure(t *testing.T) {
-	tests := []struct {
-		name string
-		in   Input
-		want string
-	}{
-		{
-			"turnover",
-			withInput(func(in *Input) { in.AnnualTurnoverINR = 5_000_000 }),
-			"Annual turnover ₹50,00,000 is above the ₹12,00,000 petty food business operator ceiling",
-		},
-		{
-			"capacity",
-			withInput(func(in *Input) {
-				in.Activity = ActivityManufacturer
-				in.ProductionCapacityPerDay = 500
-			}),
-			"Food capacity 500 kg/day is above the 100 kg/day petty food business operator ceiling",
-		},
-		{
-			"dairy band",
-			withInput(func(in *Input) { in.DairyLitresPerDay = 3_000 }),
-			"Milk handled 3,000 litres/day falls in the 500 to 50,000 litres/day band",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := Tier(tt.in)
-			if d.Tier != TierStateLicence {
-				t.Fatalf("Tier() = %v, want State Licence", d.Tier)
-			}
-			if !containsSubstring(d.Reasons, tt.want) {
-				t.Errorf("reasons %v do not contain %q", d.Reasons, tt.want)
-			}
-		})
+func TestTierStateReasonQuotesTheLimit(t *testing.T) {
+	d := Tier(withInput(func(in *Input) { in.AnnualTurnoverINR = 50_000_000 }))
+	if !containsSubstring(d.Reasons, "Annual turnover ₹5,00,00,000 is above the ₹1,50,00,000 Registration limit") {
+		t.Errorf("reasons = %v", d.Reasons)
 	}
 }
 
-func TestTierFees(t *testing.T) {
-	tests := []struct {
-		name        string
-		in          Input
-		wantTier    LicenceTier
-		wantPerYear int
-		wantBasis   string
-	}{
-		{
-			"basic registration",
-			base(),
-			TierBasicRegistration, FeeBasicRegistrationPerYearINR, "Basic Registration",
-		},
-		{
-			"central licence is one flat rate",
-			withInput(func(in *Input) { in.IsImporter = true }),
-			TierCentralLicence, FeeCentralLicencePerYearINR, "one flat rate",
-		},
-		{
-			"restaurant pays the food service rate",
-			withInput(func(in *Input) {
-				in.Activity = ActivityRestaurant
-				in.AnnualTurnoverINR = 4_000_000
-			}),
-			TierStateLicence, FeeStateFoodServicePerYearINR, "food service category",
-		},
-		{
-			"trader pays the other food business rate",
-			withInput(func(in *Input) { in.AnnualTurnoverINR = 4_000_000 }),
-			TierStateLicence, FeeStateOtherFBOPerYearINR, "any other food business",
-		},
-		{
-			"storage unit pays the other food business rate",
-			withInput(func(in *Input) {
-				in.Activity = ActivityStorage
-				in.AnnualTurnoverINR = 4_000_000
-			}),
-			TierStateLicence, FeeStateOtherFBOPerYearINR, "any other food business",
-		},
-		{
-			"small manufacturer at exactly one tonne a day",
-			withInput(func(in *Input) {
-				in.Activity = ActivityManufacturer
-				in.AnnualTurnoverINR = 4_000_000
-				in.ProductionCapacityPerDay = StateFeeManufacturerBandMTPerDay
-				in.CapacityUnit = UnitMTPerDay
-			}),
-			TierStateLicence, FeeStateManufacturerSmallPerYearINR, "at or below",
-		},
-		{
-			"manufacturer just above one tonne a day",
-			withInput(func(in *Input) {
-				in.Activity = ActivityManufacturer
-				in.AnnualTurnoverINR = 4_000_000
-				in.ProductionCapacityPerDay = 1_001
-				in.CapacityUnit = UnitKgPerDay
-			}),
-			TierStateLicence, FeeStateManufacturerLargePerYearINR, "above",
-		},
-		{
-			"dairy processor at exactly ten thousand litres a day",
-			withInput(func(in *Input) {
-				in.Activity = ActivityProcessor
-				in.AnnualTurnoverINR = 4_000_000
-				in.DairyLitresPerDay = StateFeeDairyBandLitresPerDay
-			}),
-			TierStateLicence, FeeStateManufacturerSmallPerYearINR, "at or below",
-		},
-		{
-			"dairy processor just above ten thousand litres a day",
-			withInput(func(in *Input) {
-				in.Activity = ActivityProcessor
-				in.AnnualTurnoverINR = 4_000_000
-				in.DairyLitresPerDay = StateFeeDairyBandLitresPerDay + 1
-			}),
-			TierStateLicence, FeeStateManufacturerLargePerYearINR, "above",
-		},
+func TestAnnualReturnIsNamedOnlyForLicences(t *testing.T) {
+	small := Tier(withInput(func(in *Input) { in.Activity = ActivityManufacturer }))
+	if containsSubstring(small.Notes, "annual return") {
+		t.Error("a Registration holder does not file the annual return")
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := Tier(tt.in)
-			if d.Tier != tt.wantTier {
-				t.Fatalf("Tier() = %v, want %v", d.Tier, tt.wantTier)
-			}
-			if d.FeePerYearINR != tt.wantPerYear {
-				t.Errorf("FeePerYearINR = %d, want %d", d.FeePerYearINR, tt.wantPerYear)
-			}
-			if !strings.Contains(d.FeeBasis, tt.wantBasis) {
-				t.Errorf("FeeBasis = %q, want it to mention %q", d.FeeBasis, tt.wantBasis)
-			}
-		})
+	big := Tier(withInput(func(in *Input) { in.Activity = ActivityManufacturer; in.AnnualTurnoverINR = 50_000_000 }))
+	if !containsSubstring(big.Notes, "31 May") {
+		t.Error("a licensed manufacturer should be told about the annual return")
 	}
 }
 
-func TestTierFeeByYearsCoversEveryValidity(t *testing.T) {
+func TestTierFeeByYears(t *testing.T) {
 	d := Tier(base())
-	if got, want := len(d.FeeByYears), ValidityMaxYears-ValidityMinYears+1; got != want {
-		t.Fatalf("FeeByYears has %d options, want %d", got, want)
+	if len(d.FeeByYears) != FeeTableYears {
+		t.Fatalf("FeeByYears has %d options, want %d", len(d.FeeByYears), FeeTableYears)
 	}
 	for i, opt := range d.FeeByYears {
-		wantYears := ValidityMinYears + i
-		if opt.Years != wantYears {
-			t.Errorf("FeeByYears[%d].Years = %d, want %d", i, opt.Years, wantYears)
+		if opt.Years != i+1 || opt.TotalINR != d.FeePerYearINR*(i+1) {
+			t.Errorf("FeeByYears[%d] = %+v", i, opt)
 		}
-		if want := d.FeePerYearINR * wantYears; opt.TotalINR != want {
-			t.Errorf("FeeByYears[%d].TotalINR = %d, want %d", i, opt.TotalINR, want)
-		}
-	}
-	if d.ValidityMinYears != ValidityMinYears || d.ValidityMaxYears != ValidityMaxYears {
-		t.Errorf("validity = %d..%d, want %d..%d",
-			d.ValidityMinYears, d.ValidityMaxYears, ValidityMinYears, ValidityMaxYears)
 	}
 }
 
@@ -483,7 +318,7 @@ func TestTierFormAndAuthorityMatchTheTier(t *testing.T) {
 		wantAuthority string
 	}{
 		{base(), "Form A", "Registering Authority"},
-		{withInput(func(in *Input) { in.AnnualTurnoverINR = 4_000_000 }), "Form B", "State or UT Licensing Authority"},
+		{withInput(func(in *Input) { in.AnnualTurnoverINR = 40_000_000 }), "Form B", "State or UT Licensing Authority"},
 		{withInput(func(in *Input) { in.IsImporter = true }), "Form B", "Central Licensing Authority"},
 	}
 	for _, tt := range tests {
@@ -501,19 +336,19 @@ func TestTierFormAndAuthorityMatchTheTier(t *testing.T) {
 }
 
 func TestTierWithOverriddenThresholds(t *testing.T) {
-	in := withInput(func(in *Input) { in.AnnualTurnoverINR = 1_500_000 })
+	in := withInput(func(in *Input) { in.AnnualTurnoverINR = 18_000_000 })
 
 	if got := Tier(in).Tier; got != TierStateLicence {
 		t.Fatalf("with the published ceiling: Tier() = %v, want State Licence", got)
 	}
 
 	p := DefaultParams()
-	p.PettyFBOTurnoverCeilingINR = 2_000_000
+	p.PettyFBOTurnoverCeilingINR = 20_000_000
 	raised := TierWith(p, in)
 	if raised.Tier != TierBasicRegistration {
-		t.Errorf("with the petty ceiling raised to ₹20,00,000: Tier() = %v, want Basic Registration", raised.Tier)
+		t.Errorf("with the petty ceiling raised to ₹2,00,00,000: Tier() = %v, want Basic Registration", raised.Tier)
 	}
-	if !containsSubstring(raised.Reasons, "₹20,00,000") {
+	if !containsSubstring(raised.Reasons, "₹2,00,00,000") {
 		t.Errorf("reasons %v should quote the overridden ceiling", raised.Reasons)
 	}
 
@@ -547,15 +382,9 @@ func TestInputValidate(t *testing.T) {
 		wantErr bool
 	}{
 		{"a complete answer set", base(), false},
-		{"empty unit is read as kilos", withInput(func(in *Input) { in.CapacityUnit = "" }), false},
-		{"tonnes per day", withInput(func(in *Input) { in.CapacityUnit = UnitMTPerDay }), false},
 		{"unknown activity", withInput(func(in *Input) { in.Activity = "bakery" }), true},
 		{"empty activity", withInput(func(in *Input) { in.Activity = "" }), true},
-		{"unknown unit", withInput(func(in *Input) { in.CapacityUnit = "bags/day" }), true},
 		{"negative turnover", withInput(func(in *Input) { in.AnnualTurnoverINR = -1 }), true},
-		{"negative capacity", withInput(func(in *Input) { in.ProductionCapacityPerDay = -1 }), true},
-		{"negative milk", withInput(func(in *Input) { in.DairyLitresPerDay = -1 }), true},
-		{"negative milk solids", withInput(func(in *Input) { in.DairyMilkSolidsMTPerYear = -1 }), true},
 		{"negative states", withInput(func(in *Input) { in.StatesOfOperation = -1 }), true},
 		{"zero states is allowed and read as one", withInput(func(in *Input) { in.StatesOfOperation = 0 }), false},
 	}
@@ -595,70 +424,16 @@ func TestParseActivity(t *testing.T) {
 	if _, err := ParseActivity("sweet shop"); !errors.Is(err, ErrUnknownActivity) {
 		t.Errorf("ParseActivity(\"sweet shop\") = %v, want ErrUnknownActivity", err)
 	}
-	if n := len(Activities()); n != 10 {
-		t.Errorf("Activities() has %d entries, want 10", n)
+	if n := len(Activities()); n != 18 {
+		t.Errorf("Activities() has %d entries, want 18", n)
 	}
 }
 
 func TestActivityMakes(t *testing.T) {
-	makes := map[Activity]bool{ActivityManufacturer: true, ActivityProcessor: true}
+	makes := map[Activity]bool{ActivityManufacturer: true, ActivityProcessor: true, ActivityMill: true}
 	for _, a := range Activities() {
 		if got := a.Makes(); got != makes[a] {
 			t.Errorf("%q.Makes() = %v, want %v", a, got, makes[a])
-		}
-	}
-}
-
-func TestParseCapacityUnit(t *testing.T) {
-	tests := []struct {
-		in      string
-		want    CapacityUnit
-		wantErr bool
-	}{
-		{"kg/day", UnitKgPerDay, false},
-		{"KG", UnitKgPerDay, false},
-		{"", UnitKgPerDay, false},
-		{" kg per day ", UnitKgPerDay, false},
-		{"MT/day", UnitMTPerDay, false},
-		{"mt", UnitMTPerDay, false},
-		{"Tonnes", UnitMTPerDay, false},
-		{"litres", "", true},
-		{"quintal", "", true},
-	}
-	for _, tt := range tests {
-		got, err := ParseCapacityUnit(tt.in)
-		if tt.wantErr {
-			if !errors.Is(err, ErrUnknownUnit) {
-				t.Errorf("ParseCapacityUnit(%q) = %v, want ErrUnknownUnit", tt.in, err)
-			}
-			continue
-		}
-		if err != nil || got != tt.want {
-			t.Errorf("ParseCapacityUnit(%q) = (%q, %v), want (%q, nil)", tt.in, got, err, tt.want)
-		}
-	}
-}
-
-func TestCapacityUnitConversion(t *testing.T) {
-	tests := []struct {
-		capacity float64
-		unit     CapacityUnit
-		wantMT   float64
-		wantKg   float64
-	}{
-		{0, UnitKgPerDay, 0, 0},
-		{100, UnitKgPerDay, 0.1, 100},
-		{2000, UnitKgPerDay, 2, 2000},
-		{2, UnitMTPerDay, 2, 2000},
-		{0.5, UnitMTPerDay, 0.5, 500},
-	}
-	for _, tt := range tests {
-		in := Input{ProductionCapacityPerDay: tt.capacity, CapacityUnit: tt.unit}
-		if got := in.capacityMTPerDay(); got != tt.wantMT {
-			t.Errorf("%v %s in tonnes = %v, want %v", tt.capacity, tt.unit, got, tt.wantMT)
-		}
-		if got := in.capacityKgPerDay(); got != tt.wantKg {
-			t.Errorf("%v %s in kilos = %v, want %v", tt.capacity, tt.unit, got, tt.wantKg)
 		}
 	}
 }
@@ -744,17 +519,9 @@ func TestParamsValidate(t *testing.T) {
 		{"the published figures", func(*Params) {}, false},
 		{"a raised petty ceiling", func(p *Params) { p.PettyFBOTurnoverCeilingINR = 2_500_000 }, false},
 		{"zero petty turnover ceiling", func(p *Params) { p.PettyFBOTurnoverCeilingINR = 0 }, true},
-		{"petty ceiling above the state ceiling", func(p *Params) { p.PettyFBOTurnoverCeilingINR = 300_000_000 }, true},
-		{"zero petty capacity ceiling", func(p *Params) { p.PettyFBOCapacityKgPerDay = 0 }, true},
-		{"petty capacity above the state ceiling", func(p *Params) { p.PettyFBOCapacityKgPerDay = 9_000 }, true},
-		{"zero state food ceiling", func(p *Params) { p.StateCeilingFoodMTPerDay = 0 }, true},
-		{"petty dairy above the state dairy ceiling", func(p *Params) { p.DairyBasicCeilingLitresPerDay = 80_000 }, true},
-		{"zero milk solids ceiling", func(p *Params) { p.StateCeilingMilkSolidsMTPerYear = 0 }, true},
+		{"petty ceiling above the state ceiling", func(p *Params) { p.PettyFBOTurnoverCeilingINR = 600_000_000 }, true},
 		{"a one-state central trigger", func(p *Params) { p.CentralMinStatesOfOperation = 1 }, true},
 		{"negative fee", func(p *Params) { p.FeeCentralLicencePerYearINR = -1 }, true},
-		{"negative penalty", func(p *Params) { p.LateRenewalPenaltyPerDayINR = -1 }, true},
-		{"zero validity", func(p *Params) { p.ValidityMinYears = 0 }, true},
-		{"maximum validity below the minimum", func(p *Params) { p.ValidityMaxYears = 0 }, true},
 		{"warning further out than notice", func(p *Params) { p.AlertWarningDays = 120 }, true},
 		{"critical further out than warning", func(p *Params) { p.AlertCriticalDays = 60 }, true},
 		{"negative critical threshold", func(p *Params) { p.AlertCriticalDays = -1 }, true},
@@ -788,18 +555,11 @@ func TestDefaultParamsMirrorTheConstants(t *testing.T) {
 	if p.StateLicenceTurnoverCeilingINR != StateLicenceTurnoverCeilingINR {
 		t.Errorf("state turnover ceiling = %v, want %v", p.StateLicenceTurnoverCeilingINR, StateLicenceTurnoverCeilingINR)
 	}
-	if p.StateCeilingFoodMTPerDay != StateCeilingFoodMTPerDay {
-		t.Errorf("food ceiling = %v, want %v", p.StateCeilingFoodMTPerDay, StateCeilingFoodMTPerDay)
-	}
-	if p.StateCeilingDairyLitresPerDay != StateCeilingDairyLitresPerDay {
-		t.Errorf("dairy ceiling = %v, want %v", p.StateCeilingDairyLitresPerDay, StateCeilingDairyLitresPerDay)
-	}
 	if p.FeeBasicRegistrationPerYearINR != 100 || p.FeeCentralLicencePerYearINR != 7_500 {
 		t.Errorf("fees = %d / %d, want 100 / 7500", p.FeeBasicRegistrationPerYearINR, p.FeeCentralLicencePerYearINR)
 	}
-	if p.FeeStateFoodServicePerYearINR != 2_000 || p.FeeStateManufacturerLargePerYearINR != 5_000 {
-		t.Errorf("state fee band = %d..%d, want 2000..5000",
-			p.FeeStateFoodServicePerYearINR, p.FeeStateManufacturerLargePerYearINR)
+	if p.FeeStateLicencePerYearINR != 5_000 || p.FeeCentralCateringPerYearINR != 2_000 {
+		t.Errorf("fees = %d / %d, want 5000 / 2000", p.FeeStateLicencePerYearINR, p.FeeCentralCateringPerYearINR)
 	}
 	if err := p.Validate(); err != nil {
 		t.Errorf("the published figures do not validate: %v", err)

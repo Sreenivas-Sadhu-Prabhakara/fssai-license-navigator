@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -101,17 +102,26 @@ func (t *LicenceTier) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Activity is the kind of food business being run. It shapes the document
-// checklist and the State Licence fee category.
+// Activity is the kind of food business being run. It decides the tier together
+// with turnover, and shapes the document checklist.
 type Activity string
 
-// The food business activities the questionnaire offers.
+// The food business activities the questionnaire offers. The grouping follows
+// the FoSCoS list of kinds of business (SourceKindOfBusiness).
 const (
 	ActivityManufacturer Activity = "manufacturer"
 	ActivityProcessor    Activity = "processor"
+	ActivityMill         Activity = "mill"
 	ActivityTrader       Activity = "trader"
 	ActivityRetailer     Activity = "retailer"
 	ActivityRestaurant   Activity = "restaurant"
+	ActivityCaterer      Activity = "caterer"
+	ActivityCanteen      Activity = "canteen"
+	ActivityHotel        Activity = "hotel"
+	ActivityHotelStar    Activity = "hotel-star"
+	ActivityHotelFive    Activity = "hotel-five-star"
+	ActivityHawker       Activity = "hawker"
+	ActivityStreetVendor Activity = "street-vendor"
 	ActivityTransporter  Activity = "transporter"
 	ActivityStorage      Activity = "storage"
 	ActivityEcommerce    Activity = "ecommerce"
@@ -119,46 +129,74 @@ const (
 	ActivityExporter     Activity = "exporter"
 )
 
+// activityLabels names every activity in questionnaire order.
+var activityLabels = []struct {
+	a     Activity
+	label string
+}{
+	{ActivityManufacturer, "Manufacturer, repacker or relabeller"},
+	{ActivityProcessor, "Processor (dairy, meat, fish, oil, slaughtering)"},
+	{ActivityMill, "Grain, cereal or pulse mill"},
+	{ActivityTrader, "Trader, wholesaler or distributor"},
+	{ActivityRetailer, "Retailer"},
+	{ActivityRestaurant, "Restaurant or cloud kitchen"},
+	{ActivityCaterer, "Caterer, or mid-day meal caterer"},
+	{ActivityCanteen, "Canteen, club, dhaba, tea or food stall, food truck, tiffin service, boarding house or banquet hall"},
+	{ActivityHotel, "Hotel without a star rating"},
+	{ActivityHotelStar, "Hotel, one to four star"},
+	{ActivityHotelFive, "Hotel, five star or above"},
+	{ActivityHawker, "Hawker or mobile cart, not registered under the Street Vendors Act"},
+	{ActivityStreetVendor, "Street vendor, cart or food truck registered under the Street Vendors Act 2014"},
+	{ActivityTransporter, "Transporter"},
+	{ActivityStorage, "Storage, warehouse or cold store"},
+	{ActivityEcommerce, "E-commerce food business operator"},
+	{ActivityImporter, "Importer"},
+	{ActivityExporter, "Trader or merchant exporter"},
+}
+
 // Activities lists every activity in questionnaire order.
 func Activities() []Activity {
-	return []Activity{
-		ActivityManufacturer, ActivityProcessor, ActivityTrader, ActivityRetailer,
-		ActivityRestaurant, ActivityTransporter, ActivityStorage, ActivityEcommerce,
-		ActivityImporter, ActivityExporter,
+	out := make([]Activity, 0, len(activityLabels))
+	for _, l := range activityLabels {
+		out = append(out, l.a)
 	}
+	return out
 }
 
 // Label returns the display name of the activity.
 func (a Activity) Label() string {
-	switch a {
-	case ActivityManufacturer:
-		return "Manufacturer"
-	case ActivityProcessor:
-		return "Processor"
-	case ActivityTrader:
-		return "Trader, wholesaler or distributor"
-	case ActivityRetailer:
-		return "Retailer"
-	case ActivityRestaurant:
-		return "Restaurant, caterer or canteen"
-	case ActivityTransporter:
-		return "Transporter"
-	case ActivityStorage:
-		return "Storage, warehouse or cold store"
-	case ActivityEcommerce:
-		return "E-commerce food business operator"
-	case ActivityImporter:
-		return "Importer"
-	case ActivityExporter:
-		return "Exporter"
+	for _, l := range activityLabels {
+		if l.a == a {
+			return l.label
+		}
 	}
 	return string(a)
 }
 
 // Makes reports whether the activity physically manufactures or processes
-// food, which is what the production-capacity ceilings are written for.
+// food.
 func (a Activity) Makes() bool {
-	return a == ActivityManufacturer || a == ActivityProcessor
+	return a == ActivityManufacturer || a == ActivityProcessor || a == ActivityMill
+}
+
+// Serves reports whether the activity is food service.
+func (a Activity) Serves() bool {
+	switch a {
+	case ActivityRestaurant, ActivityCaterer, ActivityCanteen, ActivityHotel,
+		ActivityHotelStar, ActivityHotelFive, ActivityHawker, ActivityStreetVendor:
+		return true
+	}
+	return false
+}
+
+// noCentralBand reports whether the FoSCoS list shows no Central Licence for
+// size for this kind of business.
+func (a Activity) noCentralBand() bool {
+	switch a {
+	case ActivityMill, ActivityCanteen, ActivityHotel, ActivityHotelStar, ActivityHawker, ActivityStreetVendor:
+		return true
+	}
+	return false
 }
 
 // ErrUnknownActivity reports an activity outside the published list.
@@ -175,80 +213,43 @@ func ParseActivity(s string) (Activity, error) {
 	return "", fmt.Errorf("%w: %q", ErrUnknownActivity, s)
 }
 
-// CapacityUnit is the unit the declared production capacity is entered in.
-type CapacityUnit string
-
-// The two capacity units the questionnaire accepts.
-const (
-	UnitKgPerDay CapacityUnit = "kg/day"
-	UnitMTPerDay CapacityUnit = "MT/day"
-)
-
-// ErrUnknownUnit reports a capacity unit that cannot be converted.
-var ErrUnknownUnit = errors.New("unknown capacity unit")
-
-// ParseCapacityUnit reads a capacity unit, tolerating the short spellings a
-// form field tends to produce.
-func ParseCapacityUnit(s string) (CapacityUnit, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "kg", "kg/day", "kgs", "kg per day", "kilogram", "kilograms":
-		return UnitKgPerDay, nil
-	case "mt", "mt/day", "mtd", "mt per day", "tonne", "tonnes", "metric tonne", "metric tonnes":
-		return UnitMTPerDay, nil
-	}
-	return "", fmt.Errorf("%w: %q", ErrUnknownUnit, s)
-}
-
 // Input is the questionnaire answer set for one food business.
 type Input struct {
 	AnnualTurnoverINR float64  `json:"annualTurnoverINR"`
 	Activity          Activity `json:"activity"`
 
-	// ProductionCapacityPerDay is food made or processed per day, in
-	// CapacityUnit. Traders, retailers and food service operators leave it at
-	// zero.
-	ProductionCapacityPerDay float64      `json:"productionCapacityPerDay"`
-	CapacityUnit             CapacityUnit `json:"capacityUnit"`
-
-	// DairyLitresPerDay is milk and milk products handled per day.
-	DairyLitresPerDay float64 `json:"dairyLitresPerDay"`
-	// DairyMilkSolidsMTPerYear is milk solids throughput per annum, the
-	// alternative measure the dairy ceiling is written in.
-	DairyMilkSolidsMTPerYear float64 `json:"dairyMilkSolidsMTPerYear"`
-
 	StatesOfOperation int `json:"statesOfOperation"`
 
-	IsImporter                 bool `json:"isImporter"`
-	IsExporter                 bool `json:"isExporter"`
-	IsEcommerce                bool `json:"isEcommerce"`
-	Is100PctExportOriented     bool `json:"is100PctExportOriented"`
+	IsImporter  bool `json:"isImporter"`
+	IsExporter  bool `json:"isExporter"`
+	IsEcommerce bool `json:"isEcommerce"`
+	// ExportsOffStandard is a maker's exported product that meets the importing
+	// country's rules but not the FSSAI standards.
+	ExportsOffStandard     bool `json:"exportsOffStandard"`
+	Is100PctExportOriented bool `json:"is100PctExportOriented"`
+	// MakesSpecialFood is proprietary food, health supplements and
+	// nutraceuticals, non-specified food, Ayurveda Aahara or irradiation.
+	MakesSpecialFood           bool `json:"makesSpecialFood"`
 	OperatesAtAirportOrSeaport bool `json:"operatesAtAirportOrSeaport"`
+	AtCentralGovtPremises      bool `json:"atCentralGovtPremises"`
+	AtRailwayStation           bool `json:"atRailwayStation"`
+
+	// centralByTurnover is set by TierWith when turnover itself is a reason for
+	// the Central Licence, which is when proof of turnover is asked for.
+	centralByTurnover bool
 }
 
 // ErrInvalidInput reports a questionnaire answer that cannot be used.
 var ErrInvalidInput = errors.New("invalid questionnaire answer")
 
 // Validate reports answers a caller should fix rather than have silently
-// corrected: an unknown activity or unit, or a negative quantity.
+// corrected: an unknown activity, or a negative quantity.
 func (in Input) Validate() error {
 	if _, err := ParseActivity(string(in.Activity)); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
-	if _, err := ParseCapacityUnit(string(in.CapacityUnit)); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
-	}
-	for _, f := range []struct {
-		v    float64
-		name string
-	}{
-		{in.AnnualTurnoverINR, "annual turnover"},
-		{in.ProductionCapacityPerDay, "production capacity"},
-		{in.DairyLitresPerDay, "milk handled per day"},
-		{in.DairyMilkSolidsMTPerYear, "milk solids per year"},
-	} {
-		if f.v < 0 {
-			return fmt.Errorf("%w: %s cannot be negative", ErrInvalidInput, f.name)
-		}
+	if in.AnnualTurnoverINR < 0 {
+		return fmt.Errorf("%w: annual turnover cannot be negative", ErrInvalidInput)
 	}
 	if in.StatesOfOperation < 0 {
 		return fmt.Errorf("%w: states of operation cannot be negative", ErrInvalidInput)
@@ -268,19 +269,8 @@ func (in Input) normalize() (Input, []string) {
 		out.Activity = ActivityManufacturer
 		notes = append(notes, "No activity was given, so the questionnaire assumed a manufacturer.")
 	}
-	if unit, err := ParseCapacityUnit(string(out.CapacityUnit)); err == nil {
-		out.CapacityUnit = unit
-	} else {
-		out.CapacityUnit = UnitKgPerDay
-		notes = append(notes, "The capacity unit was not recognised, so it was read as kg/day.")
-	}
-	for _, f := range []*float64{
-		&out.AnnualTurnoverINR, &out.ProductionCapacityPerDay,
-		&out.DairyLitresPerDay, &out.DairyMilkSolidsMTPerYear,
-	} {
-		if *f < 0 {
-			*f = 0
-		}
+	if out.AnnualTurnoverINR < 0 {
+		out.AnnualTurnoverINR = 0
 	}
 	if out.StatesOfOperation < 1 {
 		out.StatesOfOperation = 1
@@ -303,41 +293,19 @@ func (in Input) normalize() (Input, []string) {
 			notes = append(notes, "The activity is e-commerce, so the e-commerce trigger was applied.")
 		}
 	}
-
-	if out.DairyMilkSolidsMTPerYear > 0 && out.DairyLitresPerDay == 0 {
-		notes = append(notes,
-			"Milk solids a year were declared without a litres-a-day figure. Enter the litres a day as well, because the petty food business operator ceiling is written in litres a day and the solids figure only decides the step up to a Central Licence.")
-	}
-
-	if !out.Activity.Makes() && out.ProductionCapacityPerDay > 0 {
-		notes = append(notes, fmt.Sprintf(
-			"Production capacity is normally declared only by manufacturing and processing units; %s was read for a %s.",
-			out.capacityLabel(), strings.ToLower(out.Activity.Label())))
-	}
 	return out, notes
 }
 
-// capacityMTPerDay converts the declared capacity to metric tonnes per day.
-func (in Input) capacityMTPerDay() float64 {
-	if in.CapacityUnit == UnitMTPerDay {
-		return in.ProductionCapacityPerDay
-	}
-	return in.ProductionCapacityPerDay / KgPerMetricTonne
+// centralPremises reports whether the business is food service in a Central
+// Government establishment, or one of the kinds FoSCoS lists for railway
+// stations. Those are Central at every turnover, but as a Registration in the
+// lower band and at a lower licence fee above it.
+func (in Input) centralPremises() bool {
+	return (in.AtCentralGovtPremises && in.Activity.Serves()) ||
+		(in.AtRailwayStation && (in.Activity.Serves() || in.Activity == ActivityRetailer))
 }
 
-// capacityKgPerDay converts the declared capacity to kilogrammes per day.
-func (in Input) capacityKgPerDay() float64 {
-	if in.CapacityUnit == UnitMTPerDay {
-		return in.ProductionCapacityPerDay * KgPerMetricTonne
-	}
-	return in.ProductionCapacityPerDay
-}
-
-func (in Input) capacityLabel() string {
-	return FormatNumber(in.ProductionCapacityPerDay) + " " + string(in.CapacityUnit)
-}
-
-// FeeOption is the total indicative fee for one choice of validity.
+// FeeOption is the total fee for paying a number of years at once.
 type FeeOption struct {
 	Years    int `json:"years"`
 	TotalINR int `json:"totalINR"`
@@ -349,6 +317,17 @@ type Decision struct {
 	TierName  string      `json:"tierName"`
 	Form      string      `json:"form"`
 	Authority string      `json:"authority"`
+	// Deemed is true for a street vendor who counts as registered already and
+	// files nothing with FSSAI.
+	Deemed bool `json:"deemed"`
+	// CentralRegistration is true for a registration given by the Central
+	// authority: small food service at railway stations and in Central
+	// Government establishments.
+	CentralRegistration bool `json:"centralRegistration"`
+
+	// Warnings are the reasons not to act on this answer before checking:
+	// a point the official list leaves open, or an out-of-date saved figure.
+	Warnings []string `json:"warnings"`
 
 	// Reasons is the reasoning chain, in the order the rules were applied.
 	Reasons []string `json:"reasons"`
@@ -361,118 +340,141 @@ type Decision struct {
 	FeeBasis      string      `json:"feeBasis"`
 	FeeByYears    []FeeOption `json:"feeByYears"`
 
-	ValidityMinYears int `json:"validityMinYears"`
-	ValidityMaxYears int `json:"validityMaxYears"`
-
 	// Notes carries the honesty caveats and any correction made to the input.
 	Notes []string `json:"notes"`
 }
 
-// Tier decides the licence tier using the published indicative figures.
+// Tier decides the licence tier using the figures FSSAI publishes now.
 func Tier(in Input) Decision { return TierWith(DefaultParams(), in) }
 
 // TierWith decides the licence tier against a caller-supplied figure set, for
 // when the authority revises a threshold or a fee.
 //
-// The three rules, in the order they are applied:
+// The rules, in the order they are applied:
 //
-//  1. Any one Central Licence trigger means a Central Licence.
-//  2. Otherwise a petty food business operator — turnover, food capacity and
-//     milk handling all at or below the petty ceilings — needs only a Basic
-//     Registration.
-//  3. Otherwise a State Licence.
+//  1. A street vendor registered under the Street Vendors Act is deemed
+//     registered.
+//  2. Any one Central Licence trigger means a Central Licence.
+//  3. Food service in Central Government establishments and at railway
+//     stations is Central too, as a Registration in the lower turnover band.
+//  4. Otherwise the kind of business and its turnover decide.
 func TierWith(p Params, in Input) Decision {
 	norm, notes := in.normalize()
+	norm.centralByTurnover = turnoverIsCentral(p, norm)
+	d := Decision{CentralTriggers: centralTriggers(p, norm), Warnings: OutdatedBands(p)}
+	small := norm.AnnualTurnoverINR <= p.PettyFBOTurnoverCeilingINR
+	turnover := FormatINR(norm.AnnualTurnoverINR)
+	lower := FormatINR(p.PettyFBOTurnoverCeilingINR)
+	upper := FormatINR(p.StateLicenceTurnoverCeilingINR)
+	fee := p.FeeCentralLicencePerYearINR
 
-	capMT := norm.capacityMTPerDay()
-	capKg := norm.capacityKgPerDay()
-
-	triggers := centralTriggers(p, norm, capMT)
-
-	d := Decision{
-		ValidityMinYears: p.ValidityMinYears,
-		ValidityMaxYears: p.ValidityMaxYears,
-		CentralTriggers:  triggers,
-	}
-
-	if len(triggers) > 0 {
+	switch {
+	case len(d.CentralTriggers) > 0:
 		d.Tier = TierCentralLicence
 		d.Reasons = append(d.Reasons,
 			"Step 1 — the Central Licence triggers are checked first, because any single one of them decides the tier.")
-		d.Reasons = append(d.Reasons, triggers...)
+		d.Reasons = append(d.Reasons, d.CentralTriggers...)
 		d.Reasons = append(d.Reasons,
-			"Each trigger above is on its own enough, so the turnover and capacity tests for the two lower tiers are not reached.")
-	} else {
-		d.Reasons = append(d.Reasons,
-			"Step 1 — none of the Central Licence triggers apply.")
-		d.Reasons = append(d.Reasons, centralCleared(p, norm, capMT)...)
-
-		turnoverPetty := norm.AnnualTurnoverINR <= p.PettyFBOTurnoverCeilingINR
-		capacityPetty := capKg <= p.PettyFBOCapacityKgPerDay
-		dairyPetty := norm.DairyLitresPerDay <= p.DairyBasicCeilingLitresPerDay
-
-		d.Reasons = append(d.Reasons,
-			"Step 2 — the petty food business operator test, which all three measures must pass.")
-
-		if turnoverPetty {
-			d.Reasons = append(d.Reasons, fmt.Sprintf(
-				"Annual turnover %s is at or below the %s petty food business operator ceiling.",
-				FormatINR(norm.AnnualTurnoverINR), FormatINR(p.PettyFBOTurnoverCeilingINR)))
-		} else {
-			d.Reasons = append(d.Reasons, fmt.Sprintf(
-				"Annual turnover %s is above the %s petty food business operator ceiling, so Basic Registration does not apply.",
-				FormatINR(norm.AnnualTurnoverINR), FormatINR(p.PettyFBOTurnoverCeilingINR)))
+			"Each trigger above is on its own enough, so the turnover test for the two lower tiers is not reached.")
+		if norm.StatesOfOperation >= p.CentralMinStatesOfOperation {
+			one := norm
+			one.StatesOfOperation = 1
+			own := TierWith(p, one)
+			notes = append(notes, fmt.Sprintf(
+				"The Central Licence for working in %d states is for the head office or registered office, and comes on top. Each kitchen, shop, unit or store needs its own registration or licence, judged on its kind of business and turnover. On the answers above, leaving the states aside, that is: %s.",
+				norm.StatesOfOperation, own.TierName))
+			for _, w := range own.Warnings {
+				if !slices.Contains(d.Warnings, w) {
+					d.Warnings = append(d.Warnings, w)
+				}
+			}
 		}
 
-		if capacityPetty {
+	case norm.Activity == ActivityStreetVendor:
+		d.Tier, d.Deemed = TierBasicRegistration, true
+		d.Reasons = append(d.Reasons,
+			"Street food vendors, hawkers, carts and food trucks registered under the Street Vendors Act, 2014 have counted as registered with FSSAI since 10 March 2026 (regulation 2.1.1(7)).",
+			"No separate FSSAI application or fee is needed.",
+			"The hygiene rules in Schedule 4 still apply.")
+
+	case norm.centralPremises():
+		d.Reasons = append(d.Reasons,
+			"Step 1 — none of the triggers that mean a Central Licence at any turnover apply.",
+			"Step 2 — food service in Central Government establishments, and caterers, restaurants, canteens, hawkers and petty retailers at railway stations, are handled by the Central authority.")
+		if small {
+			d.Tier, d.CentralRegistration = TierBasicRegistration, true
 			d.Reasons = append(d.Reasons, fmt.Sprintf(
-				"Food capacity %s kg/day is at or below the %s kg/day petty food business operator ceiling.",
-				FormatNumber(capKg), FormatNumber(p.PettyFBOCapacityKgPerDay)))
+				"Annual turnover %s is up to %s, so this is a Central Registration.", turnover, lower))
 		} else {
+			d.Tier = TierCentralLicence
+			fee = p.FeeCentralCateringPerYearINR
 			d.Reasons = append(d.Reasons, fmt.Sprintf(
-				"Food capacity %s kg/day is above the %s kg/day petty food business operator ceiling, so Basic Registration does not apply.",
-				FormatNumber(capKg), FormatNumber(p.PettyFBOCapacityKgPerDay)))
+				"Annual turnover %s is above %s, so this is a Central Licence, at a lower fee.", turnover, lower))
 		}
 
-		if dairyPetty {
+	default:
+		d.Reasons = append(d.Reasons, "Step 1 — none of the Central Licence triggers apply.")
+		d.Reasons = append(d.Reasons, centralCleared(p, norm)...)
+		d.Reasons = append(d.Reasons, "Step 2 — the kind of business and its turnover decide between the two lower tiers.")
+		switch {
+		case norm.Activity == ActivityCaterer:
+			d.Tier = TierStateLicence
 			d.Reasons = append(d.Reasons, fmt.Sprintf(
-				"Milk handled %s litres/day is at or below the %s litres/day petty food business operator ceiling.",
-				FormatNumber(norm.DairyLitresPerDay), FormatNumber(p.DairyBasicCeilingLitresPerDay)))
-		} else {
-			d.Reasons = append(d.Reasons, fmt.Sprintf(
-				"Milk handled %s litres/day falls in the %s to %s litres/day band, which is a State Licence.",
-				FormatNumber(norm.DairyLitresPerDay),
-				FormatNumber(p.DairyBasicCeilingLitresPerDay),
-				FormatNumber(p.StateCeilingDairyLitresPerDay)))
-		}
-
-		if turnoverPetty && capacityPetty && dairyPetty {
-			d.Tier = TierBasicRegistration
-			d.Reasons = append(d.Reasons,
-				"All three petty measures pass, so this is a petty food business operator and a Basic Registration is enough.")
-		} else {
+				"A caterer needs a State Licence at any turnover up to %s. Registration is not open to caterers, however small.", upper))
+		case norm.Activity == ActivityMill:
 			d.Tier = TierStateLicence
 			d.Reasons = append(d.Reasons,
-				"At least one petty measure is exceeded while every Central trigger is clear, so the tier between them applies: a State Licence.")
+				"A grain, cereal or pulse mill takes a State Licence, with no upper turnover limit.")
+			if small {
+				d.Warnings = append(d.Warnings, fmt.Sprintf(
+					"Confirm this on FoSCoS. The official list gives mills a State Licence \"without any limit on turnover\", but its Registration row for turnover up to %s has no exception for mills. It can be read either way.", lower))
+			}
+		case norm.Activity == ActivityHotelStar:
+			d.Tier = TierStateLicence
+			d.Reasons = append(d.Reasons, "A hotel of up to four stars takes a State Licence.")
+			if small {
+				d.Warnings = append(d.Warnings, fmt.Sprintf(
+					"Confirm this on FoSCoS. The official list gives hotels up to four stars a State Licence, and hotels with turnover up to %s a Registration. It does not say which applies to a star hotel that small.", lower))
+			}
+		case small:
+			d.Tier = TierBasicRegistration
+			d.Reasons = append(d.Reasons, fmt.Sprintf(
+				"Annual turnover %s is within the %s limit, so a Registration is enough.", turnover, lower))
+		default:
+			d.Tier = TierStateLicence
+			d.Reasons = append(d.Reasons, fmt.Sprintf(
+				"Annual turnover %s is above the %s Registration limit, so a State Licence applies.", turnover, lower))
+		}
+		if norm.Activity == ActivityHawker && !small {
+			d.Warnings = append(d.Warnings, fmt.Sprintf(
+				"Confirm this on FoSCoS. For hawkers the official list shows only a Registration, for turnover up to %s.", lower))
+		}
+		if norm.Activity.noCentralBand() && norm.Activity != ActivityMill && norm.AnnualTurnoverINR > p.StateLicenceTurnoverCeilingINR {
+			d.Warnings = append(d.Warnings, fmt.Sprintf(
+				"Confirm this on FoSCoS. The order of 13 March 2026 puts turnover above %s under a Central Licence, but the official list shows no Central Licence for size for this kind of business.", upper))
 		}
 	}
 
-	d.TierName = d.Tier.Name()
-	d.Form = d.Tier.Form()
-	d.Authority = d.Tier.Authority()
-	d.FeePerYearINR, d.FeeBasis = feePerYear(p, d.Tier, norm, capMT)
-	d.FeeByYears = feeByYears(p, d.FeePerYearINR)
-	d.Checklist = ChecklistFor(d.Tier, norm)
-	d.Notes = append(notes, tierNotes(d.Tier, norm)...)
+	d.TierName, d.Form, d.Authority = d.Tier.Name(), d.Tier.Form(), d.Tier.Authority()
+	switch {
+	case d.Deemed:
+		d.TierName, d.Form, d.Authority = "Deemed registered", "No FSSAI application", "local body that registered you as a street vendor"
+	case d.CentralRegistration:
+		d.TierName, d.Authority = "Central Registration", "Central authority (FSSAI)"
+	}
+	d.FeePerYearINR, d.FeeBasis = feePerYear(p, d, norm, fee)
+	d.FeeByYears = feeByYears(d.FeePerYearINR)
+	d.Checklist = checklistFor(d, norm)
+	d.Notes = append(notes, tierNotes(d, norm)...)
 	return d
 }
 
-// centralTriggers collects every Central Licence trigger that fires. All of
-// them are collected rather than the first, because the explanation is the
-// point of the tool.
-func centralTriggers(p Params, in Input, capMT float64) []string {
+// centralTriggers collects every trigger that means a Central Licence whatever
+// the kind of business is. All of them are collected rather than the first,
+// because the explanation is the point of the tool.
+func centralTriggers(p Params, in Input) []string {
 	var t []string
-	if in.AnnualTurnoverINR > p.StateLicenceTurnoverCeilingINR {
+	if in.centralByTurnover {
 		t = append(t, fmt.Sprintf(
 			"Annual turnover %s is above the %s ceiling for a State Licence.",
 			FormatINR(in.AnnualTurnoverINR), FormatINR(p.StateLicenceTurnoverCeilingINR)))
@@ -480,14 +482,23 @@ func centralTriggers(p Params, in Input, capMT float64) []string {
 	if in.IsImporter {
 		t = append(t, "The business imports food articles, and every importer is centrally licensed.")
 	}
-	if in.IsExporter {
-		t = append(t, "The business exports food articles, and exporters are centrally licensed.")
+	if !in.Activity.Makes() && (in.IsExporter || in.ExportsOffStandard) {
+		t = append(t, "The business exports food articles made by others, and trader or merchant exporters are centrally licensed.")
+	}
+	if in.Activity.Makes() && in.ExportsOffStandard {
+		t = append(t, "A manufacturer whose exported product meets the importing country's rules but not the FSSAI standards is centrally licensed for it.")
 	}
 	if in.Is100PctExportOriented {
 		t = append(t, "A 100% export oriented unit is centrally licensed whatever its turnover.")
 	}
 	if in.IsEcommerce {
 		t = append(t, "An e-commerce food business operator is centrally licensed.")
+	}
+	if in.MakesSpecialFood {
+		t = append(t, "Proprietary food, health supplements and nutraceuticals, non-specified food, Ayurveda Aahara and food irradiation are centrally licensed whatever the turnover.")
+	}
+	if in.Activity == ActivityHotelFive {
+		t = append(t, "A hotel of five stars or above is centrally licensed.")
 	}
 	if in.StatesOfOperation >= p.CentralMinStatesOfOperation {
 		t = append(t, fmt.Sprintf(
@@ -497,92 +508,68 @@ func centralTriggers(p Params, in Input, capMT float64) []string {
 	if in.OperatesAtAirportOrSeaport {
 		t = append(t, "The premises are inside an airport or seaport, which is centrally licensed.")
 	}
-	if capMT > p.StateCeilingFoodMTPerDay {
-		t = append(t, fmt.Sprintf(
-			"Food capacity %s MT/day is above the %s MT/day ceiling a State Licence covers.",
-			FormatNumber(capMT), FormatNumber(p.StateCeilingFoodMTPerDay)))
-	}
-	if in.DairyLitresPerDay > p.StateCeilingDairyLitresPerDay {
-		t = append(t, fmt.Sprintf(
-			"Milk handled %s litres/day is above the %s litres/day ceiling a State Licence covers.",
-			FormatNumber(in.DairyLitresPerDay), FormatNumber(p.StateCeilingDairyLitresPerDay)))
-	}
-	if in.DairyMilkSolidsMTPerYear > p.StateCeilingMilkSolidsMTPerYear {
-		t = append(t, fmt.Sprintf(
-			"Milk solids %s MT a year is above the %s MT a year ceiling a State Licence covers.",
-			FormatNumber(in.DairyMilkSolidsMTPerYear), FormatNumber(p.StateCeilingMilkSolidsMTPerYear)))
+	if in.AtCentralGovtPremises && !in.Activity.Serves() {
+		t = append(t, "Storage, wholesale, retail, distribution and similar food business on the premises of a Central Government agency is centrally licensed.")
 	}
 	return t
 }
 
+// turnoverIsCentral reports whether turnover on its own means a Central
+// Licence: above the State limit, in a kind of business that has a Central
+// band.
+func turnoverIsCentral(p Params, in Input) bool {
+	return in.AnnualTurnoverINR > p.StateLicenceTurnoverCeilingINR &&
+		!in.Activity.noCentralBand() && !in.centralPremises()
+}
+
 // centralCleared explains, trigger by trigger, why no Central Licence is
 // needed. It is the other half of the reasoning chain.
-func centralCleared(p Params, in Input, capMT float64) []string {
+func centralCleared(p Params, in Input) []string {
+	turnover := fmt.Sprintf("Annual turnover %s is at or below the %s Central Licence threshold.",
+		FormatINR(in.AnnualTurnoverINR), FormatINR(p.StateLicenceTurnoverCeilingINR))
+	if in.Activity.noCentralBand() {
+		turnover = "The official list shows no Central Licence for size for this kind of business."
+	}
+	exports := "Not an importer, not an exporter and not a 100% export oriented unit."
+	if in.IsExporter {
+		exports = "Exports what it makes. That is a Central Licence only for a product that does not meet the FSSAI standards; a product that does is placed by turnover."
+	}
 	c := []string{
-		fmt.Sprintf("Annual turnover %s is at or below the %s Central Licence threshold.",
-			FormatINR(in.AnnualTurnoverINR), FormatINR(p.StateLicenceTurnoverCeilingINR)),
-		"Not an importer, not an exporter and not a 100% export oriented unit.",
-		"Not an e-commerce food business operator.",
+		turnover,
+		exports,
+		"Not an e-commerce food business operator, and no proprietary food, supplement or other food that is always centrally licensed.",
 		fmt.Sprintf("Operating in %s, below the %d-state trigger.",
 			plural(in.StatesOfOperation, "state"), p.CentralMinStatesOfOperation),
-		"The premises are not inside an airport or seaport.",
+		"The premises are not inside an airport or seaport or with a Central Government agency.",
 	}
-	if in.ProductionCapacityPerDay > 0 {
-		c = append(c, fmt.Sprintf("Food capacity %s MT/day is within the %s MT/day State ceiling.",
-			FormatNumber(capMT), FormatNumber(p.StateCeilingFoodMTPerDay)))
-	} else {
-		c = append(c, "No food manufacturing or processing capacity was declared.")
-	}
-	if in.DairyLitresPerDay > 0 || in.DairyMilkSolidsMTPerYear > 0 {
-		c = append(c, fmt.Sprintf("Milk handled %s litres/day is within the %s litres/day State ceiling.",
-			FormatNumber(in.DairyLitresPerDay), FormatNumber(p.StateCeilingDairyLitresPerDay)))
-	} else {
-		c = append(c, "No milk or milk products were declared.")
+	if in.AtRailwayStation {
+		c = append(c, "At a railway station the Central rule names only caterers, restaurants, canteens, hawkers and petty retailers, so this business is placed like any other.")
 	}
 	return c
 }
 
-// feePerYear returns the indicative government fee for one year of validity
-// and the sentence that explains which fee category was used.
-func feePerYear(p Params, t LicenceTier, in Input, capMT float64) (int, string) {
-	switch t {
-	case TierBasicRegistration:
-		return p.FeeBasicRegistrationPerYearINR, fmt.Sprintf(
-			"Basic Registration, %s a year.", FormatINR(float64(p.FeeBasicRegistrationPerYearINR)))
-	case TierCentralLicence:
-		return p.FeeCentralLicencePerYearINR, fmt.Sprintf(
-			"Central Licence, %s a year at one flat rate.", FormatINR(float64(p.FeeCentralLicencePerYearINR)))
-	}
-
+// feePerYear returns the government fee for one year and the sentence that
+// explains which fee was used. central is the Central Licence fee that applies.
+func feePerYear(p Params, d Decision, in Input, central int) (int, string) {
 	switch {
-	case in.Activity.Makes():
-		if capMT > p.StateFeeManufacturerBandMTPerDay || in.DairyLitresPerDay > p.StateFeeDairyBandLitresPerDay {
-			return p.FeeStateManufacturerLargePerYearINR, fmt.Sprintf(
-				"State Licence, %s a year: a manufacturing or processing unit above %s MT/day of food or %s litres/day of milk.",
-				FormatINR(float64(p.FeeStateManufacturerLargePerYearINR)),
-				FormatNumber(p.StateFeeManufacturerBandMTPerDay),
-				FormatNumber(p.StateFeeDairyBandLitresPerDay))
-		}
-		return p.FeeStateManufacturerSmallPerYearINR, fmt.Sprintf(
-			"State Licence, %s a year: a manufacturing or processing unit at or below %s MT/day of food and %s litres/day of milk.",
-			FormatINR(float64(p.FeeStateManufacturerSmallPerYearINR)),
-			FormatNumber(p.StateFeeManufacturerBandMTPerDay),
-			FormatNumber(p.StateFeeDairyBandLitresPerDay))
-	case in.Activity == ActivityRestaurant:
-		return p.FeeStateFoodServicePerYearINR, fmt.Sprintf(
-			"State Licence, %s a year: the food service category.",
-			FormatINR(float64(p.FeeStateFoodServicePerYearINR)))
-	default:
-		return p.FeeStateOtherFBOPerYearINR, fmt.Sprintf(
-			"State Licence, %s a year: the category for any other food business.",
-			FormatINR(float64(p.FeeStateOtherFBOPerYearINR)))
+	case d.Deemed:
+		return 0, "No FSSAI fee: a vendor registered under the Street Vendors Act counts as registered."
+	case d.Tier == TierBasicRegistration && in.Activity == ActivityHawker && !d.CentralRegistration:
+		return FeeHawkerPerYearINR, "Registration as a hawker: the fee has been waived since 28 September 2024."
+	case d.Tier == TierBasicRegistration:
+		return p.FeeBasicRegistrationPerYearINR, fmt.Sprintf(
+			"%s, %s a year.", d.TierName, FormatINR(float64(p.FeeBasicRegistrationPerYearINR)))
+	case d.Tier == TierStateLicence:
+		return p.FeeStateLicencePerYearINR, fmt.Sprintf(
+			"State Licence, %s a year: one fee for every kind of business.", FormatINR(float64(p.FeeStateLicencePerYearINR)))
 	}
+	return central, fmt.Sprintf("Central Licence, %s a year.", FormatINR(float64(central)))
 }
 
-// feeByYears prices each validity the applicant may choose.
-func feeByYears(p Params, perYear int) []FeeOption {
+// feeByYears works out the total for paying one or more years at once.
+func feeByYears(perYear int) []FeeOption {
 	var out []FeeOption
-	for y := p.ValidityMinYears; y <= p.ValidityMaxYears; y++ {
+	for y := 1; y <= FeeTableYears; y++ {
 		out = append(out, FeeOption{Years: y, TotalINR: perYear * y})
 	}
 	return out
@@ -590,24 +577,36 @@ func feeByYears(p Params, perYear int) []FeeOption {
 
 // tierNotes returns the honesty caveats that belong with every answer, plus
 // the ones specific to this tier and activity.
-func tierNotes(t LicenceTier, in Input) []string {
+func tierNotes(d Decision, in Input) []string {
 	notes := []string{
-		"Fees, turnover thresholds and capacity ceilings are indicative and are revised from time to time. Confirm the current figures and your eligibility on the FoSCoS portal before you apply.",
+		"These are the rules for applications made on or after 1 April 2026. FSSAI revises fees and turnover limits from time to time: confirm the current figures and your eligibility on the FoSCoS portal before you apply.",
 		"This tool works out which tier to apply for and what to carry. It does not file anything on your behalf.",
 	}
-	switch t {
-	case TierBasicRegistration:
-		notes = append(notes, "A Basic Registration stops covering you the moment turnover or capacity crosses a petty ceiling; at that point you must move up to a State Licence.")
-	case TierStateLicence:
-		notes = append(notes, "A State Licence is issued by the state you operate in. A second state, an import or an export turns the requirement into a Central Licence.")
-	case TierCentralLicence:
-		notes = append(notes, "A Central Licence for the head office does not replace the State Licence each manufacturing or storage premises in a state needs in its own right.")
+	if d.Deemed {
+		return notes
+	}
+	notes = append(notes,
+		"There is no expiry date and no renewal. What can stop you is a missed annual fee: the registration or licence then counts as suspended, and no food business may be done until it is paid.")
+	if d.Tier != TierBasicRegistration {
+		if in.Activity.Makes() || in.IsImporter {
+			notes = append(notes, "Licence holders who make, repack, relabel or import food also file an annual return by 31 May. Missing it suspends the licence in the same way.")
+		} else {
+			notes = append(notes, "Licence holders who make, repack, relabel or import food also file an annual return by 31 May. If you do any of that beside your main business, check on FoSCoS whether you must file.")
+		}
+	}
+	notes = append(notes,
+		"Already hold an older State or Central Licence and now fall in a lower tier? You can move on FoSCoS by a self-declaration: no fee, no approval, the same number, and fees already paid are adjusted. FSSAI has not named a last date.")
+	switch {
+	case d.Tier == TierBasicRegistration:
+		notes = append(notes, "A Registration stops being enough once turnover crosses the limit; at that point you must move up to a licence.")
+	case d.Tier == TierStateLicence:
+		notes = append(notes, "A second state, importing, or exporting as a trader brings in a Central Licence.")
 	}
 	if in.Activity == ActivityTrader || in.Activity == ActivityRetailer {
 		notes = append(notes, "If you relabel or repack goods made by someone else, you are treated as a manufacturer for licensing and need that manufacturer's no-objection certificate.")
 	}
-	if in.DairyLitresPerDay > 0 || in.DairyMilkSolidsMTPerYear > 0 {
-		notes = append(notes, "Milk and milk products have their own capacity bands, which is why a small dairy can need a State Licence on a turnover that would otherwise be petty.")
+	if in.Is100PctExportOriented {
+		notes = append(notes, "The official list describes the 100% export oriented unit as one that makes food only for export, that does not meet the FSSAI standards. If your product meets them, ask on FoSCoS which kind of business to pick.")
 	}
 	return notes
 }

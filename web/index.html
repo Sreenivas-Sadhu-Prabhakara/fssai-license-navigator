@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; form-action 'self'">
-  <title>FSSAI licence tier finder and renewal tracker · Open MSME</title>
-  <meta name="description" content="Work out whether your food business needs a Basic Registration, a State Licence or a Central Licence, see why, get the document checklist and the indicative fee, and watch every licence expiry date.">
+  <title>FSSAI licence tier finder and due-date tracker · Open MSME</title>
+  <meta name="description" content="Work out whether your food business needs a Basic Registration, a State Licence or a Central Licence, see why, get the document checklist and the annual fee, and watch the annual fee and return dates that can suspend a licence.">
   <meta name="color-scheme" content="light dark">
-  <meta property="og:title" content="FSSAI licence tier finder and renewal tracker">
-  <meta property="og:description" content="Which of the three FSSAI tiers your food business needs, why, what to carry, what it costs, and when it expires.">
+  <meta property="og:title" content="FSSAI licence tier finder and due-date tracker">
+  <meta property="og:description" content="Which of the three FSSAI tiers your food business needs, why, what to carry, what it costs, and which dates can suspend it.">
   <meta property="og:type" content="website">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/style.css">
@@ -31,8 +31,8 @@
     <section class="hero">
       <div class="wrap">
         <div class="eyebrow">Food processing &amp; F&amp;B · India</div>
-        <h1>FSSAI licence tier finder and renewal tracker for food businesses</h1>
-        <p class="lede">Answer a short questionnaire to see which of the three FSSAI tiers your food business needs and exactly why, with the document checklist, the indicative government fee, and a watchdog over every licence expiry date you save.</p>
+        <h1>FSSAI licence tier finder and due-date tracker for food businesses</h1>
+        <p class="lede">Answer a short questionnaire to see which of the three FSSAI tiers your food business needs and exactly why, with the document checklist, the government fee, and a watchdog over the annual fee and return dates that can suspend a licence. Rules for applications from 1 April 2026.</p>
         <div class="who">
           <span class="pill">Food manufacturers, traders, restaurants and home kitchens</span>
           <span class="pill reg">FSSAI · FSS Act 2006 · FoSCoS</span>
@@ -60,42 +60,22 @@
           </div>
 
           <div class="field">
-            <label for="capacity">Food made or processed per day <span class="hint">manufacturing and processing units only &mdash; leave at 0 otherwise</span></label>
-            <div class="row2">
-              <input type="number" id="capacity" min="0" step="1" value="0" inputmode="decimal">
-              <select id="unit"></select>
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="dairy">Milk and milk products handled per day <span class="hint">litres &mdash; leave at 0 if this is not a dairy</span></label>
-            <div class="inp has-suf">
-              <span class="suf">L</span>
-              <input type="number" id="dairy" min="0" step="10" value="0" inputmode="decimal">
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="solids">Milk solids a year <span class="hint">metric tonnes &mdash; optional, only large dairies need it</span></label>
-            <div class="inp has-suf">
-              <span class="suf">MT</span>
-              <input type="number" id="solids" min="0" step="10" value="0" inputmode="decimal">
-            </div>
-          </div>
-
-          <div class="field">
             <label for="states">States or union territories you operate in <span class="hint">counted from the head office</span></label>
             <input type="number" id="states" min="1" step="1" value="1" inputmode="numeric">
           </div>
 
           <div class="field">
-            <label id="facts-label">Which of these are true? <span class="hint">any one of them changes the answer</span></label>
+            <label id="facts-label">Which of these are true? <span class="hint">each of them can change the answer</span></label>
             <div class="seg" role="group" aria-labelledby="facts-label">
               <button type="button" data-flag="importer" aria-pressed="false">Imports food</button>
               <button type="button" data-flag="exporter" aria-pressed="false">Exports food</button>
+              <button type="button" data-flag="offstandard" aria-pressed="false">Exports a product that does not meet FSSAI standards</button>
               <button type="button" data-flag="eou" aria-pressed="false">100% export oriented</button>
               <button type="button" data-flag="ecommerce" aria-pressed="false">Sells through e-commerce</button>
               <button type="button" data-flag="port" aria-pressed="false">Premises in an airport or seaport</button>
+              <button type="button" data-flag="rail" aria-pressed="false">At a railway station</button>
+              <button type="button" data-flag="agency" aria-pressed="false">On Central Government premises</button>
+              <button type="button" data-flag="special" aria-pressed="false">Makes proprietary food, supplements, non-specified food, Ayurveda Aahara, or irradiates food</button>
             </div>
           </div>
 
@@ -111,10 +91,16 @@
             <div class="v" id="tier-name">&mdash;</div>
             <div class="sub" id="tier-sub"></div>
           </div>
+          <div class="note" id="warnings" role="status" hidden></div>
+          <div class="note" id="outdated" hidden>
+            <p><strong>Saved figures that are out of date</strong></p>
+            <div id="outdated-list"></div>
+            <div class="btnrow"><button class="btn primary" id="take-current" type="button">Use the current figures</button></div>
+          </div>
 
           <table class="breakdown">
             <thead>
-              <tr><th>Validity chosen at application</th><th class="num">Indicative government fee</th></tr>
+              <tr><th>Years paid at once</th><th class="num">Government fee</th></tr>
             </thead>
             <tbody id="fee-rows"></tbody>
           </table>
@@ -150,8 +136,9 @@
 
     <div class="wrap">
       <section class="card">
-        <h2>Your licences and their renewal dates</h2>
+        <h2>Your licences and their due dates</h2>
         <p class="assumptions" id="watch-asof"></p>
+        <p class="assumptions">A licence or registration issued on or after 1 April 2026 has no expiry date. A missed annual fee, or a missed annual return where you must file one, suspends it, and no food business may be done until that is put right. FoSCoS shows your fee due date: this tool cannot work it out.</p>
 
         <div class="row2">
           <div class="field">
@@ -169,8 +156,22 @@
             <select id="l-tier"></select>
           </div>
           <div class="field">
-            <label for="l-expiry">Expiry date <span class="hint">YYYY-MM-DD</span></label>
-            <input type="text" id="l-expiry" placeholder="2027-03-31" autocomplete="off" inputmode="numeric">
+            <label for="l-issued">Issue date <span class="hint">YYYY-MM-DD</span></label>
+            <input type="text" id="l-issued" placeholder="YYYY-MM-DD" autocomplete="off">
+          </div>
+        </div>
+        <div class="field">
+          <label for="l-expiry">Printed &ldquo;valid up to&rdquo; date <span class="hint">YYYY-MM-DD &mdash; only on a licence issued before 1 April 2026</span></label>
+          <input type="text" id="l-expiry" placeholder="YYYY-MM-DD" autocomplete="off">
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label for="l-fee">Annual fee due date <span class="hint">as FoSCoS shows it</span></label>
+            <input type="text" id="l-fee" placeholder="YYYY-MM-DD" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="l-return">Next annual return due <span class="hint">31 May, if you must file</span></label>
+            <input type="text" id="l-return" placeholder="YYYY-MM-DD" autocomplete="off">
           </div>
         </div>
         <div class="field">
@@ -179,14 +180,15 @@
         </div>
         <div class="btnrow">
           <button class="btn primary" id="add" type="button">Save this licence</button>
+          <button class="btn ghost" id="cancel-change" type="button" hidden>Stop changing</button>
         </div>
         <p class="assumptions" id="add-msg"></p>
 
-        <table class="breakdown">
+        <table class="breakdown watchtable">
           <thead>
             <tr>
               <th>Licence</th>
-              <th>Expires</th>
+              <th>Next date</th>
               <th class="num">Days</th>
               <th>Status</th>
               <th></th>
@@ -200,18 +202,20 @@
     <div class="wrap">
       <section class="prose">
         <h2>How the tier is decided</h2>
-        <p>Three rules are applied in order. First, any single Central Licence trigger decides it: turnover above twenty crore rupees, importing, exporting, a hundred per cent export oriented unit, operating as an e-commerce food business operator, operating in two or more states, premises inside an airport or seaport, or a production capacity above what a State Licence covers. Second, if none of those apply, a petty food business operator &mdash; turnover, food capacity and milk handling all at or below the petty ceilings &mdash; needs only a Basic Registration. Third, anything in between needs a State Licence.</p>
-        <p>Every threshold that fires, and every one that clears, is listed back to you, because knowing <em>why</em> you are in a tier is what stops you applying for the wrong one.</p>
+        <p>Since 1 April 2026 the kind of business and its turnover decide the tier. For most kinds that means a Registration up to one and a half crore rupees, a State Licence above that and up to fifty crore, and a Central Licence above fifty crore. Daily output no longer counts.</p>
+        <p>Some kinds have their own rule. A caterer needs at least a State Licence, however small. Importers, trader exporters, e-commerce operators, five-star hotels, makers of proprietary food and supplements, and premises in an airport or seaport need a Central Licence at any turnover. A business in two or more states needs one more Central Licence for its head office. Street vendors registered under the Street Vendors Act already count as registered.</p>
+        <p>Every rule that applies, and every one that does not, is listed back to you, because knowing <em>why</em> you are in a tier is what stops you applying for the wrong one.</p>
+        <p>Licences decided before 1 April 2026 used other limits: Registration up to twelve lakh rupees, State up to twenty crore, and daily output limits. That is why an older licence may be in a higher tier than the one shown here.</p>
 
         <h2>The regulation</h2>
-        <p>The three tiers come from the <strong>Food Safety and Standards Act, 2006</strong> and the <strong>Food Safety and Standards (Licensing and Registration of Food Businesses) Regulations, 2011</strong>. Applications are filed on <strong>FoSCoS</strong>, the Food Safety Compliance System run by FSSAI. A Basic Registration is applied for in Form A; a State or Central Licence in Form B.</p>
+        <p>The three tiers come from the <strong>Food Safety and Standards Act, 2006</strong> and the <strong>Food Safety and Standards (Licensing and Registration of Food Businesses) Regulations, 2011</strong>, as amended on 10 March 2026. Applications are filed on <strong>FoSCoS</strong>, the Food Safety Compliance System run by FSSAI. A Basic Registration is applied for in Form A; a State or Central Licence in Form B.</p>
 
         <h2>Where your data lives</h2>
         <p>Everything you type stays on this machine. The licences you save are written to one local JSON file, shown under the watchdog table above. Nothing is sent anywhere, there is no account, and the tool makes no outbound network calls.</p>
 
         <details class="assumptions">
-          <summary>Indicative figures used, and how to change them</summary>
-          <p>These are the thresholds, ceilings and fees the answer above is built from. They are <strong>indicative</strong>: FSSAI revises them from time to time. If a figure has changed, correct it here and the decision will follow your figure instead. Confirm the current figures on the FoSCoS portal before you apply.</p>
+          <summary>Figures used, and how to change them</summary>
+          <p>These are the turnover limits and fees the answer above is built from, in force since 1 April 2026 (FSSAI order of 13 March 2026 and the FoSCoS kind of business list). FSSAI revises them from time to time. If a figure has changed, correct it here and the decision will follow your figure instead. Confirm the current figures on the FoSCoS portal before you apply.</p>
           <div id="params-fields"></div>
           <div class="btnrow">
             <button class="btn primary" id="save-params" type="button">Use these figures</button>
@@ -221,7 +225,7 @@
         </details>
 
         <div class="note">
-          <p>This tool is a planning aid, not a filing service and not legal advice. It does not submit anything to FSSAI on your behalf and it cannot see your state's own additions to the requirements. Fees, turnover thresholds and capacity ceilings change; the document list varies by state, by food category and by the kind of entity you are. Confirm your eligibility, the current fee and the document list on the official FoSCoS portal, or with your state's Food Safety Commissionerate, before you apply or renew.</p>
+          <p>This tool is a planning aid, not a filing service and not legal advice. It does not submit anything to FSSAI on your behalf and it cannot see your state's own additions to the requirements. Fees and turnover limits change; the document list varies by state, by food category and by the kind of entity you are. Confirm your eligibility, the current fee and the document list on the official FoSCoS portal, or with your state's Food Safety Commissionerate, before you apply or pay.</p>
         </div>
       </section>
     </div>

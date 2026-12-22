@@ -10,8 +10,8 @@ import (
 // official forms: the last three digits, then groups of two, prefixed with the
 // rupee sign. The amount is rounded to whole rupees.
 //
-//	1200000   -> "₹12,00,000"
-//	200000000 -> "₹20,00,00,000"
+//	15000000  -> "₹1,50,00,000"
+//	500000000 -> "₹50,00,00,000"
 func FormatINR(amount float64) string {
 	if math.IsNaN(amount) || math.IsInf(amount, 0) {
 		return "₹0"

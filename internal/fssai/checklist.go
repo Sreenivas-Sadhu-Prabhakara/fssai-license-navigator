@@ -26,9 +26,6 @@ type checklistRule struct {
 
 // Predicates used by the document table.
 func anyLicence(t LicenceTier, _ Input) bool { return t != TierBasicRegistration }
-func centralOnly(t LicenceTier, _ Input) bool {
-	return t == TierCentralLicence
-}
 func licenceAnd(f func(in Input) bool) func(LicenceTier, Input) bool {
 	return func(t LicenceTier, in Input) bool { return t != TierBasicRegistration && f(in) }
 }
@@ -38,15 +35,15 @@ func centralAnd(f func(in Input) bool) func(LicenceTier, Input) bool {
 func everyone(LicenceTier, Input) bool { return true }
 
 func makesFood(in Input) bool  { return in.Activity.Makes() }
-func servesFood(in Input) bool { return in.Activity == ActivityRestaurant }
+func servesFood(in Input) bool { return in.Activity.Serves() }
 func resells(in Input) bool {
 	return in.Activity == ActivityTrader || in.Activity == ActivityRetailer
 }
-func handlesDairy(in Input) bool {
-	return in.DairyLitresPerDay > 0 || in.DairyMilkSolidsMTPerYear > 0
+func starHotel(in Input) bool {
+	return in.Activity == ActivityHotelStar || in.Activity == ActivityHotelFive
 }
 func crossesBorder(in Input) bool {
-	return in.IsImporter || in.IsExporter || in.Is100PctExportOriented
+	return in.IsImporter || in.IsExporter || in.ExportsOffStandard || in.Is100PctExportOriented
 }
 
 // checklistTable is the single place the document requirements live. Rows are
@@ -79,7 +76,7 @@ var checklistTable = []checklistRule{
 	{
 		document:  "Declaration of the annual turnover of the food business",
 		appliesTo: "All applicants",
-		note:      "A self-declaration or the last filed return. This is the figure that fixes the tier.",
+		note:      "A self-declaration or the last filed return. Together with the kind of business, this fixes the tier.",
 		when:      everyone,
 	},
 	{
@@ -162,9 +159,9 @@ var checklistTable = []checklistRule{
 	},
 	{
 		document:  "Proof of the turnover that puts the business above the State Licence ceiling",
-		appliesTo: "All Central Licence applicants",
+		appliesTo: "Applicants who need a Central Licence because of turnover",
 		note:      "Audited accounts, a GST return, or a self-declaration of turnover.",
-		when:      centralOnly,
+		when:      centralAnd(func(in Input) bool { return in.centralByTurnover }),
 	},
 	{
 		document:  "Import Export Code certificate issued by the Directorate General of Foreign Trade",
@@ -182,7 +179,7 @@ var checklistTable = []checklistRule{
 		document:  "Source of raw material for milk, meat or meat products",
 		appliesTo: "Dairy, meat and meat processing units",
 		note:      "The declared supplier or own farm, with the collection route for milk.",
-		when:      centralAnd(func(in Input) bool { return handlesDairy(in) || makesFood(in) }),
+		when:      centralAnd(makesFood),
 	},
 	{
 		document:  "Pesticide residue report for water used as an ingredient",
@@ -194,7 +191,7 @@ var checklistTable = []checklistRule{
 		document:  "Certificate from the Ministry of Tourism",
 		appliesTo: "Hotels claiming a star classification",
 		note:      "Only where a star classification is claimed for the establishment.",
-		when:      centralAnd(servesFood),
+		when:      licenceAnd(starHotel),
 	},
 	{
 		document:  "Scheme of operation for the e-commerce platform",
@@ -213,20 +210,38 @@ var checklistTable = []checklistRule{
 // ChecklistFor returns the documents this applicant has to carry for the given
 // tier, starting with the application form itself.
 func ChecklistFor(t LicenceTier, in Input) []ChecklistItem {
+	return checklistFor(Decision{Tier: t, TierName: t.Name(), Authority: t.Authority()}, in)
+}
+
+// checklistFor is ChecklistFor for a finished decision, which may name a
+// registration the three tiers do not, and may carry warnings. The warnings go
+// on the first row so that they travel with the exported file.
+func checklistFor(d Decision, in Input) []ChecklistItem {
 	norm, _ := in.normalize()
 
+	if d.Deemed {
+		return []ChecklistItem{{
+			Document:  "Certificate of vending, or other proof of registration under the Street Vendors Act, 2014",
+			AppliesTo: "Registered street vendors",
+			Note:      "Keep it with you: it is what makes you count as registered with FSSAI. The hygiene rules in Schedule 4 still apply.",
+		}}
+	}
+
 	what := "licence"
-	if t == TierBasicRegistration {
+	if d.Tier == TierBasicRegistration {
 		what = "registration"
 	}
+	note := fmt.Sprintf("Filed online on FoSCoS and submitted to the %s, which issues the %s.", d.Authority, what)
+	if len(d.Warnings) > 0 {
+		note += " Before you file: " + strings.Join(d.Warnings, " ")
+	}
 	out := []ChecklistItem{{
-		Document:  fmt.Sprintf("Completed %s application for a %s", t.Form(), t.Name()),
+		Document:  fmt.Sprintf("Completed %s application for a %s", d.Tier.Form(), d.TierName),
 		AppliesTo: "All applicants",
-		Note: fmt.Sprintf("Filed online on FoSCoS and submitted to the %s, which issues the %s.",
-			t.Authority(), what),
+		Note:      note,
 	}}
 	for _, r := range checklistTable {
-		if r.when(t, norm) {
+		if r.when(d.Tier, norm) {
 			out = append(out, ChecklistItem{Document: r.document, AppliesTo: r.appliesTo, Note: r.note})
 		}
 	}
