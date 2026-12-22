@@ -117,10 +117,35 @@ func TestSecondStateSaysWhatEachPremisesNeeds(t *testing.T) {
 	if d.Tier != TierCentralLicence || !containsSubstring(d.Notes, "that is: State Licence.") {
 		t.Errorf("tier %v, notes %v", d.Tier, d.Notes)
 	}
+	if !strings.Contains(d.FeeBasis, "Central Licence alone") {
+		t.Errorf("fee basis %q reads as the whole cost", d.FeeBasis)
+	}
 	// An open point about the premises is not lost behind the head office.
 	mill := Tier(withInput(func(in *Input) { in.Activity = ActivityMill; in.StatesOfOperation = 2 }))
 	if len(mill.Warnings) != 1 {
 		t.Errorf("warnings = %v, want the mill's", mill.Warnings)
+	}
+}
+
+// FSSAI's FAQ, questions 80 and 117: selling on your own site needs the
+// e-commerce licence as well as the kitchen's own; being listed does not.
+func TestOwnWebsiteComesOnTopOfTheKitchen(t *testing.T) {
+	d := Tier(withInput(func(in *Input) { in.Activity = ActivityRestaurant; in.IsEcommerce = true }))
+	if d.Tier != TierCentralLicence || !containsSubstring(d.Notes, "that is: Basic Registration.") || !strings.Contains(d.FeeBasis, "Central Licence alone") {
+		t.Errorf("tier %v, fee basis %q, notes %v", d.Tier, d.FeeBasis, d.Notes)
+	}
+	platform := Tier(withInput(func(in *Input) { in.Activity = ActivityEcommerce }))
+	if containsSubstring(platform.Notes, "comes on top") {
+		t.Errorf("a platform has no kitchen of its own: %v", platform.Notes)
+	}
+}
+
+// Section 1(4) of the Street Vendors Act leaves out railway land, and FoSCoS
+// lists hawkers at railway stations under the Central authority.
+func TestStreetVendorAtARailwayStationIsNotDeemedRegistered(t *testing.T) {
+	d := Tier(withInput(func(in *Input) { in.Activity = ActivityStreetVendor; in.AtRailwayStation = true }))
+	if d.Deemed || !d.CentralRegistration || d.FeePerYearINR != 100 || !containsSubstring(d.Reasons, "railway land") {
+		t.Errorf("got %+v", d)
 	}
 }
 

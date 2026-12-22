@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,7 +96,8 @@ func openStore(path string) (*store, error) {
 		return nil, err
 	}
 	if len(strings.TrimSpace(string(raw))) == 0 {
-		return s, nil
+		// An empty file is a cut-off one. Opening it as new would hide the loss.
+		return nil, errors.New("the file is empty: put your backup copy in its place, or delete it to start afresh")
 	}
 	var doc document
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -183,11 +185,12 @@ func (s *store) takeCurrentBands() error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	s.doc.Params, s.doc.Retired = &p, nil
+	next := s.doc
+	next.Params, next.Retired = &p, nil
 	if p == fssai.DefaultParams() {
-		s.doc.Params = nil
+		next.Params = nil
 	}
-	return s.saveLocked()
+	return s.saveLocked(next)
 }
 
 func (s *store) licences() []fssai.Licence {
@@ -214,18 +217,14 @@ func (s *store) addLicence(l fssai.Licence) (fssai.Licence, error) {
 	if l.ID == "" {
 		l.ID = newID()
 	}
-	replaced := false
-	for i, existing := range s.doc.Licences {
-		if existing.ID == l.ID {
-			s.doc.Licences[i] = l
-			replaced = true
-			break
-		}
+	next := s.doc
+	next.Licences = slices.Clone(s.doc.Licences)
+	if i := slices.IndexFunc(next.Licences, func(e fssai.Licence) bool { return e.ID == l.ID }); i >= 0 {
+		next.Licences[i] = l
+	} else {
+		next.Licences = append(next.Licences, l)
 	}
-	if !replaced {
-		s.doc.Licences = append(s.doc.Licences, l)
-	}
-	if err := s.saveLocked(); err != nil {
+	if err := s.saveLocked(next); err != nil {
 		return fssai.Licence{}, err
 	}
 	return l, nil
@@ -239,8 +238,9 @@ func (s *store) deleteLicence(id string) error {
 	defer s.mu.Unlock()
 	for i, existing := range s.doc.Licences {
 		if existing.ID == id {
-			s.doc.Licences = append(s.doc.Licences[:i], s.doc.Licences[i+1:]...)
-			return s.saveLocked()
+			next := s.doc
+			next.Licences = slices.Delete(slices.Clone(s.doc.Licences), i, i+1)
+			return s.saveLocked(next)
 		}
 	}
 	return errNoSuchLicence
@@ -252,26 +252,29 @@ func (s *store) setParams(p fssai.Params) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.doc.Params, s.doc.Retired = &p, nil
-	return s.saveLocked()
+	next := s.doc
+	next.Params, next.Retired = &p, nil
+	return s.saveLocked(next)
 }
 
 func (s *store) resetParams() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.doc.Params, s.doc.Retired = nil, nil
-	return s.saveLocked()
+	next := s.doc
+	next.Params, next.Retired = nil, nil
+	return s.saveLocked(next)
 }
 
 // saveLocked writes the document through a temporary file in the same
 // directory and renames it over the data file, so an interrupted write cannot
-// leave a half-written file behind.
-func (s *store) saveLocked() error {
-	s.doc.Version = storeVersion
-	if s.doc.Licences == nil {
-		s.doc.Licences = []fssai.Licence{}
+// leave a half-written file behind. Only then does it become the document in
+// memory, so a failed save never shows as saved.
+func (s *store) saveLocked(next document) error {
+	next.Version = storeVersion
+	if next.Licences == nil {
+		next.Licences = []fssai.Licence{}
 	}
-	body, err := json.MarshalIndent(s.doc, "", "  ")
+	body, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -302,7 +305,11 @@ func (s *store) saveLocked() error {
 	if err := os.Chmod(tmpName, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, s.path)
+	if err := os.Rename(tmpName, s.path); err != nil {
+		return err
+	}
+	s.doc = next
+	return nil
 }
 
 // newID returns a short random identifier for a saved licence.
@@ -543,6 +550,11 @@ func inputFromQuery(q map[string][]string) (fssai.Input, error) {
 	var in fssai.Input
 	var err error
 
+	// A blank turnover is not a turnover of zero, which would read as "a
+	// Registration is enough".
+	if get("turnover") == "" {
+		return in, errors.New("enter the annual turnover in rupees, digits only")
+	}
 	if in.AnnualTurnoverINR, err = num("turnover"); err != nil {
 		return in, err
 	}

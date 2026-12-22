@@ -280,7 +280,7 @@ func (l Licence) Validate() error {
 	switch printed := strings.TrimSpace(l.ExpiryDate) != ""; {
 	case l.HasNoExpiry() && printed:
 		return fmt.Errorf("%w: a licence issued on or after 1 April 2026 has no expiry date; leave \"valid up to\" empty and save the annual fee due date instead", ErrInvalidLicence)
-	case !l.HasNoExpiry() && !printed:
+	case strings.TrimSpace(l.IssueDate) == "" && !printed:
 		return fmt.Errorf("%w: enter the issue date, or the \"valid up to\" date if the licence was issued before 1 April 2026", ErrInvalidLicence)
 	}
 	if l.Tier < TierBasicRegistration || l.Tier > TierCentralLicence {
@@ -361,6 +361,12 @@ func watch(p Params, l Licence, asOf time.Time) WatchItem {
 	}
 	item.Next.AsOf = civil(asOf).Format(DateLayout)
 
+	switch printed := strings.TrimSpace(l.ExpiryDate); {
+	case printed == "" && !l.HasNoExpiry():
+		item.Messages = append(item.Messages, "Printed valid up to: no date saved. A licence issued before 1 April 2026 usually prints one. If yours does, save it with Change. If FoSCoS shows none now, the annual fee date is the one to watch.")
+	case printed >= NoExpiryIssuedFrom && strings.TrimSpace(l.IssueDate) == "":
+		item.Messages = append(item.Messages, "Issue date: none saved. If this was issued on or after 1 April 2026 it has no expiry date: use Change to save the issue date and clear the \"valid up to\" date.")
+	}
 	if strings.TrimSpace(l.FeeDueDate) == "" && item.Next.LevelName != "Ran out" {
 		item.Messages = append(item.Messages, "Annual fee: no due date saved, so nothing here is watching it. A missed fee suspends the licence or registration. Look the date up on FoSCoS and save it with Change.")
 		if item.Next.Level == AlertOK || len(dues)+len(unread) == 0 {

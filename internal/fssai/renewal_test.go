@@ -257,7 +257,7 @@ func TestLicenceValidate(t *testing.T) {
 		{"hyphens in the number are stripped", func(l *Licence) { l.LicenceNumber = "12345678-901234" }, false},
 		{"no business name", func(l *Licence) { l.BusinessName = "   " }, true},
 		{"no date at all", func(l *Licence) { l.ExpiryDate = "" }, true},
-		{"issued on the last old day, no printed date", func(l *Licence) { l.ExpiryDate, l.IssueDate = "", "2026-03-31" }, true},
+		{"issued on the last old day, no printed date any more", func(l *Licence) { l.ExpiryDate, l.IssueDate = "", "2026-03-31" }, false},
 		{"issued on the last old day, printed date", func(l *Licence) { l.IssueDate = "2026-03-31" }, false},
 		{"issued on the first new day, no printed date", func(l *Licence) { l.ExpiryDate, l.IssueDate = "", "2026-04-01" }, false},
 		{"issued on the first new day, printed date", func(l *Licence) { l.IssueDate = "2026-04-01" }, true},
@@ -361,6 +361,33 @@ func TestWatchShowsTheMostUrgentDateAndNamesMissingOnes(t *testing.T) {
 	reg := Watchlist([]Licence{{ID: "b", BusinessName: "B", Tier: TierBasicRegistration, IssueDate: "2026-05-01", FeeDueDate: "2028-04-30"}}, asOf)[0]
 	if reg.Next.Level != AlertOK || len(reg.Messages) != 1 {
 		t.Errorf("a registration with its fee date = %+v", reg)
+	}
+}
+
+// An older licence that has moved to the new system may print no date, and one
+// saved with an earlier version of this tool may carry a date that was made up
+// because the field was required.
+func TestWatchNamesWhatIsMissingOnOlderRecords(t *testing.T) {
+	messages := func(l Licence) string {
+		l.BusinessName, l.Tier = "A", TierBasicRegistration
+		return strings.Join(Watchlist([]Licence{l}, day("2026-12-22"))[0].Messages, " ")
+	}
+	const noPrinted, noIssue = "usually prints one", "clear the \"valid up to\" date"
+	for _, tt := range []struct {
+		name                string
+		l                   Licence
+		wantPrint, wantDate bool
+	}{
+		{"older, nothing printed", Licence{IssueDate: "2026-03-31"}, true, false},
+		{"new, nothing printed", Licence{IssueDate: "2026-04-01"}, false, false},
+		{"printed 31 March 2026, so issued before", Licence{ExpiryDate: "2026-03-31"}, false, false},
+		{"printed later, issue date unknown", Licence{ExpiryDate: "2027-06-01"}, false, true},
+		{"printed later, issue date known", Licence{ExpiryDate: "2027-06-01", IssueDate: "2025-06-02"}, false, false},
+	} {
+		got := messages(tt.l)
+		if strings.Contains(got, noPrinted) != tt.wantPrint || strings.Contains(got, noIssue) != tt.wantDate {
+			t.Errorf("%s: %s", tt.name, got)
+		}
 	}
 }
 

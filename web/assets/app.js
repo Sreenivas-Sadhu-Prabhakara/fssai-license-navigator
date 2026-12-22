@@ -74,7 +74,7 @@
 
   function answers() {
     var q = new URLSearchParams();
-    q.set("turnover", String(number("turnover")));
+    q.set("turnover", el("turnover").value);
     q.set("activity", el("activity").value || "manufacturer");
     q.set("states", String(whole("states")));
     FLAGS.forEach(function (f) { q.set(f, flags[f] ? "1" : "0"); });
@@ -97,7 +97,17 @@
     (lines || []).forEach(function (n) { host.appendChild(make("p", n)); });
   }
 
+  /* No answer: nothing from the last one may stay on the page. */
+  function renderNoAnswer(why) {
+    el("tier-name").textContent = "—";
+    el("tier-sub").textContent = "No answer yet: " + why + ".";
+    ["warnings", "fee-rows", "fee-basis", "reasons", "notes", "checklist-intro", "checklist-rows"].forEach(function (id) { clear(el(id)); });
+    el("warnings").hidden = true;
+    el("export").disabled = el("print").disabled = true;
+  }
+
   function renderDecision(d) {
+    el("export").disabled = el("print").disabled = false;
     el("tier-name").textContent = d.tierName;
     el("tier-sub").textContent = d.deemed ? d.form + " needed"
       : d.form + " · issued by the " + d.authority;
@@ -150,10 +160,7 @@
       fetch("/api/tier?" + answers(), { headers: { Accept: "application/json" } })
         .then(readJSON)
         .then(renderDecision)
-        .catch(function (err) {
-          el("tier-name").textContent = "—";
-          el("tier-sub").textContent = "Could not work that out: " + err.message;
-        });
+        .catch(function (err) { renderNoAnswer(err.message); });
     }, 120);
   }
 
@@ -187,7 +194,8 @@
       var detail = l.tier === "basic" ? "Basic Registration"
         : l.tier === "state" ? "State Licence" : "Central Licence";
       if (l.issueDate) { detail = detail + " · issued " + l.issueDate; }
-      detail = detail + (l.expiryDate ? " · printed valid up to " + l.expiryDate : " · no expiry date");
+      detail = detail
+        + (l.expiryDate ? " · printed valid up to " + l.expiryDate : l.issueDate >= "2026-04-01" ? " · no expiry date" : " · no printed date saved");
       if (l.licenceNumber) { detail = l.licenceNumber + " · " + detail; }
       if (l.notes) { detail = detail + " · " + l.notes; }
       name.appendChild(make("span", detail, "assumptions"));

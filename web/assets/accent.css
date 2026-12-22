@@ -9,3 +9,5 @@
   .watchtable .watch td.num { text-align: left; }
   .watchtable .watch td.num::before { content: "Days: "; }
 }
+
+.btn:disabled { opacity: .5; cursor: not-allowed; }

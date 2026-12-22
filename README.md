@@ -8,7 +8,7 @@ It runs on your own machine, serves a small web interface from the binary itself
 
 ## What it does
 
-Answer a short questionnaire — annual turnover, what the business does, how many states you operate in, and whether any special case applies (imports, exports, e-commerce, airport or seaport, railway station, Central Government premises, proprietary food or supplements). The tool returns:
+Answer a short questionnaire — annual turnover, what the business does, how many states you operate in, and whether any special case applies (imports, exports, selling food on your own website or app, airport or seaport, railway station, Central Government premises, proprietary food or supplements). The tool returns:
 
 - **the tier**, with the form to file it in (Form A for a registration, Form B for a licence) and the authority that issues it;
 - **the reasoning chain** — every rule that applied and every one that did not, quoting the figure each answer was compared against, and a warning where the official list leaves a point open;
@@ -28,8 +28,8 @@ The tiers come from the **Food Safety and Standards Act, 2006** and the **Food S
 
 The rules are applied in this order:
 
-1. **Deemed registered** — a street vendor registered under the Street Vendors Act, 2014 files nothing with FSSAI.
-2. **Central Licence at any turnover** — importers; trader or merchant exporters; makers whose exported product does not meet FSSAI standards; 100% export oriented units; e-commerce; proprietary food, health supplements and nutraceuticals, non-specified food, Ayurveda Aahara and irradiation; five-star hotels; premises in an airport or seaport; storage, wholesale, retail and distribution on Central Government premises; and one extra licence for the head office of a business in two or more states.
+1. **Deemed registered** — a street vendor registered under the Street Vendors Act, 2014 files nothing with FSSAI. That Act does not cover railway land, so a vendor at a station follows rule 3.
+2. **Central Licence at any turnover** — importers; trader or merchant exporters; makers whose exported product does not meet FSSAI standards; 100% export oriented units; selling food through your own website, app or platform (an extra licence on top of the kitchen's or shop's own; being listed on somebody else's platform does not count); proprietary food, health supplements and nutraceuticals, non-specified food, Ayurveda Aahara and irradiation; five-star hotels; premises in an airport or seaport; storage, wholesale, retail and distribution on Central Government premises; and one extra licence for the head office of a business in two or more states.
 3. **Food service on Central Government premises, and caterers, restaurants, canteens, hawkers and petty retailers at railway stations** — Central Registration up to ₹1.5 crore, Central Licence above.
 4. **Everyone else by kind and turnover** — Registration up to ₹1.5 crore, State Licence above that up to ₹50 crore, Central Licence above ₹50 crore. Caterers need at least a State Licence. Mills and hotels of one to four stars take a State Licence. Canteens, dhabas, stalls, hotels and mills have no Central Licence for size.
 
@@ -66,7 +66,7 @@ Nothing else leaves your machine. The interface is embedded in the binary, the t
 
 ## If you used an earlier version
 
-- **Saved licences open as they were.** The date you saved shows as the printed "valid up to" date. If it fell before 10 March 2026 the licence is shown as run out, as the rule then was. From that day on it is no longer called expired: the tool tells you to check it on FoSCoS. Use **Change** to add the annual fee due date.
+- **Saved licences open as they were.** The date you saved shows as the printed "valid up to" date. If it fell before 10 March 2026 the licence is shown as run out, as the rule then was. From that day on it is no longer called expired: the tool tells you to check it on FoSCoS. Use **Change** to add the annual fee due date. If you had to make up a "valid up to" date for a licence issued on or after 1 April 2026, use **Change** to save its issue date and clear that date.
 - **The late fee is no longer added up.** ₹100 a day belonged to the old renewal rule.
 - **Saved figures are not changed for you.** If you ever pressed "Use these figures", your file still holds the old turnover limits (₹12 lakh and ₹20 crore) and the tool keeps using them. It says so beside the answer, and **Use the current figures** replaces them in one step. The old State Licence fees and daily output limits have no place in the new rules, so they are listed there but not used.
 
@@ -87,8 +87,10 @@ Every figure is a named constant in one place (`internal/fssai/params.go`), and 
 | Paying the fee | any number of years at once, at any time of the year; no refund on surrender | 10 March 2026 | [FSSAI FAQ, 27 March 2026][faq]; [gazette text, regulation 2.1.7][gazette] |
 | Validity | until suspended, cancelled or surrendered | regulation from 10 March 2026; every licence issued from 1 April 2026 | [gazette text][gazette]; [FSSAI FAQ][faq], questions 4 and 12 |
 | Missed annual fee or return | licence or registration deemed suspended, no food business meanwhile | 10 March 2026 | [gazette text, regulation 2.1.7(2)][gazette] |
-| Annual return | 31 May, for licence holders who make, repack, relabel or import | yearly | [secondary source][return]; the FSSAI order itself was not read |
-| Street vendors under the 2014 Act | deemed registered; Schedule 4 hygiene rules still apply | 10 March 2026 | [gazette text, regulation 2.1.1(7)][gazette] |
+| Annual return | 31 May, for licence holders who make, repack, relabel or import; not for registrations, trade or food service | yearly | [FSSAI licensing FAQ, 21 July 2022][faq22], questions 47, 95 and 96 |
+| E-commerce | whoever runs the platform, or sells on their own; not a seller listed on somebody else's | licence from the list updated 1 April 2026 | [FSSAI licensing FAQ, 21 July 2022][faq22], questions 78 to 80 and 117 |
+| Extra licence for a head office | each premises still needs its own, judged on its own turnover | — | [FSSAI licensing FAQ, 21 July 2022][faq22], question 31 |
+| Street vendors under the 2014 Act | deemed registered; Schedule 4 hygiene rules still apply | 10 March 2026 | [gazette text, regulation 2.1.1(7)][gazette]; railway land left out by [section 1(4) of the 2014 Act][svact] |
 | Moving an older licence to a lower tier | self-declaration on FoSCoS, no fee, same number | no last date named | [FSSAI FAQ][faq], questions 2, 6, 7, 10 and 11 |
 | Alerts | 90, 30 and 7 days before a due date | — | this tool's own choice |
 
@@ -96,7 +98,8 @@ Every figure is a named constant in one place (`internal/fssai/params.go`), and 
 [faq]: https://www.fssai.gov.in/upload/advisories/2026/03/69c6a23234827order_27032026.pdf
 [kob]: https://foscos.fssai.gov.in/assets/docs/Revised_2ndApril2026KindofBusinessEligibility.pdf
 [gazette]: https://taxguru.in/?p=1031206
-[return]: https://www.compliancecalendar.in/learn/fssai-annual-return-for-manufacturers
+[faq22]: https://www.fssai.gov.in/upload/uploadfiles/files/FAQs_Licensing_Registration_26_07_2022.pdf
+[svact]: https://prsindia.org/files/bills_acts/bills_parliament/2012/Street_Vendors__Act,_2014.pdf
 
 ## Scope and accuracy
 

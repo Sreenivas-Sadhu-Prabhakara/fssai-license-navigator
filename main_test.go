@@ -236,12 +236,33 @@ func TestOpenStoreOnAnUnreadableFile(t *testing.T) {
 	if err := os.WriteFile(empty, []byte("   \n"), 0o600); err != nil {
 		t.Fatalf("WriteFile() = %v", err)
 	}
-	st, err := openStore(empty)
-	if err != nil {
-		t.Fatalf("openStore(empty) = %v", err)
+	if _, err := openStore(empty); err == nil {
+		t.Error("an empty file is a cut-off one: opening it as new hides the loss")
 	}
-	if len(st.licences()) != 0 {
-		t.Error("an empty file should load as an empty store")
+}
+
+func TestAFailedSaveChangesNothing(t *testing.T) {
+	st := tempStore(t)
+	saved, err := st.addLicence(fssai.Licence{BusinessName: "Calm Cafe", Tier: fssai.TierStateLicence, ExpiryDate: "2027-01-01"})
+	if err != nil {
+		t.Fatalf("addLicence() = %v", err)
+	}
+	st.path = filepath.Join(st.path, "not-a-folder", "data.json") // the data file is not a folder, so every save fails
+	changed := saved
+	changed.BusinessName = "Changed"
+	if _, err := st.addLicence(changed); err == nil {
+		t.Fatal("the save should fail")
+	}
+	if err := st.deleteLicence(saved.ID); err == nil {
+		t.Fatal("the delete should fail")
+	}
+	p := fssai.DefaultParams()
+	p.AlertNoticeDays = 60
+	if err := st.setParams(p); err == nil {
+		t.Fatal("saving the figures should fail")
+	}
+	if got := st.licences(); len(got) != 1 || got[0] != saved || st.overridden() {
+		t.Errorf("after failed saves the store holds %+v, overridden %v", got, st.overridden())
 	}
 }
 
@@ -388,7 +409,7 @@ func TestServerTierEndpoint(t *testing.T) {
 		{"two states", "turnover=500000&activity=trader&states=2", "central"},
 		{"daily output no longer counts", "turnover=5000000&activity=manufacturer&capacity=3&unit=MT/day", "basic"},
 		{"airport kiosk", "turnover=400000&activity=retailer&port=on", "central"},
-		{"no answers at all", "", "basic"},
+		{"zero turnover", "turnover=0&activity=trader", "basic"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -685,9 +706,12 @@ func TestInputFromQuery(t *testing.T) {
 		t.Errorf("flags = %+v", in)
 	}
 
-	empty, err := inputFromQuery(map[string][]string{})
+	if _, err := inputFromQuery(map[string][]string{"activity": {"trader"}, "turnover": {""}}); err == nil {
+		t.Error("a blank turnover was read as zero, which answers Registration")
+	}
+	empty, err := inputFromQuery(map[string][]string{"turnover": {"0"}})
 	if err != nil {
-		t.Fatalf("inputFromQuery(empty) = %v", err)
+		t.Fatalf("inputFromQuery(turnover only) = %v", err)
 	}
 	if empty.StatesOfOperation != 1 {
 		t.Errorf("states default = %d, want 1", empty.StatesOfOperation)

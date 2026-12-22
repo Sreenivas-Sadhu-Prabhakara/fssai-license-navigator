@@ -149,7 +149,7 @@ var activityLabels = []struct {
 	{ActivityStreetVendor, "Street vendor, cart or food truck registered under the Street Vendors Act 2014"},
 	{ActivityTransporter, "Transporter"},
 	{ActivityStorage, "Storage, warehouse or cold store"},
-	{ActivityEcommerce, "E-commerce food business operator"},
+	{ActivityEcommerce, "Online food selling: own platform, website or app"},
 	{ActivityImporter, "Importer"},
 	{ActivityExporter, "Trader or merchant exporter"},
 }
@@ -220,8 +220,11 @@ type Input struct {
 
 	StatesOfOperation int `json:"statesOfOperation"`
 
-	IsImporter  bool `json:"isImporter"`
-	IsExporter  bool `json:"isExporter"`
+	IsImporter bool `json:"isImporter"`
+	IsExporter bool `json:"isExporter"`
+	// IsEcommerce is selling food through the business's own website, app or
+	// platform. A seller only listed on somebody else's is not an e-commerce
+	// operator (SourceLicensingFAQ, questions 80 and 117).
 	IsEcommerce bool `json:"isEcommerce"`
 	// ExportsOffStandard is a maker's exported product that meets the importing
 	// country's rules but not the FSSAI standards.
@@ -353,7 +356,7 @@ func Tier(in Input) Decision { return TierWith(DefaultParams(), in) }
 // The rules, in the order they are applied:
 //
 //  1. A street vendor registered under the Street Vendors Act is deemed
-//     registered.
+//     registered, except on railway land, which that Act does not cover.
 //  2. Any one Central Licence trigger means a Central Licence.
 //  3. Food service in Central Government establishments and at railway
 //     stations is Central too, as a Registration in the lower turnover band.
@@ -367,6 +370,7 @@ func TierWith(p Params, in Input) Decision {
 	lower := FormatINR(p.PettyFBOTurnoverCeilingINR)
 	upper := FormatINR(p.StateLicenceTurnoverCeilingINR)
 	fee := p.FeeCentralLicencePerYearINR
+	onTop := false // the Central Licence comes on top of one for each premises
 
 	switch {
 	case len(d.CentralTriggers) > 0:
@@ -376,13 +380,21 @@ func TierWith(p Params, in Input) Decision {
 		d.Reasons = append(d.Reasons, d.CentralTriggers...)
 		d.Reasons = append(d.Reasons,
 			"Each trigger above is on its own enough, so the turnover test for the two lower tiers is not reached.")
+		premises := norm
 		if norm.StatesOfOperation >= p.CentralMinStatesOfOperation {
-			one := norm
-			one.StatesOfOperation = 1
-			own := TierWith(p, one)
+			onTop, premises.StatesOfOperation = true, 1
 			notes = append(notes, fmt.Sprintf(
-				"The Central Licence for working in %d states is for the head office or registered office, and comes on top. Each kitchen, shop, unit or store needs its own registration or licence, judged on its kind of business and turnover. On the answers above, leaving the states aside, that is: %s.",
-				norm.StatesOfOperation, own.TierName))
+				"The Central Licence for working in %d states is for the head office or registered office.", norm.StatesOfOperation))
+		}
+		if norm.IsEcommerce && norm.Activity != ActivityEcommerce {
+			onTop, premises.IsEcommerce = true, false
+			notes = append(notes, "The Central Licence for selling through your own website, app or platform is taken in the e-commerce category.")
+		}
+		if onTop {
+			own := TierWith(p, premises)
+			notes = append(notes, fmt.Sprintf(
+				"That licence comes on top. Each kitchen, shop, unit or store also needs its own registration or licence, judged on its kind of business and its own turnover. For one with the whole turnover above, that is: %s.",
+				own.TierName))
 			for _, w := range own.Warnings {
 				if !slices.Contains(d.Warnings, w) {
 					d.Warnings = append(d.Warnings, w)
@@ -390,7 +402,7 @@ func TierWith(p Params, in Input) Decision {
 			}
 		}
 
-	case norm.Activity == ActivityStreetVendor:
+	case norm.Activity == ActivityStreetVendor && !norm.AtRailwayStation:
 		d.Tier, d.Deemed = TierBasicRegistration, true
 		d.Reasons = append(d.Reasons,
 			"Street food vendors, hawkers, carts and food trucks registered under the Street Vendors Act, 2014 have counted as registered with FSSAI since 10 March 2026 (regulation 2.1.1(7)).",
@@ -401,6 +413,10 @@ func TierWith(p Params, in Input) Decision {
 		d.Reasons = append(d.Reasons,
 			"Step 1 — none of the triggers that mean a Central Licence at any turnover apply.",
 			"Step 2 — food service in Central Government establishments, and caterers, restaurants, canteens, hawkers and petty retailers at railway stations, are handled by the Central authority.")
+		if norm.Activity == ActivityStreetVendor {
+			d.Reasons = append(d.Reasons,
+				"The Street Vendors Act does not apply on railway land (section 1(4)), so a registration under it does not cover this place.")
+		}
 		if small {
 			d.Tier, d.CentralRegistration = TierBasicRegistration, true
 			d.Reasons = append(d.Reasons, fmt.Sprintf(
@@ -463,6 +479,9 @@ func TierWith(p Params, in Input) Decision {
 		d.TierName, d.Authority = "Central Registration", "Central authority (FSSAI)"
 	}
 	d.FeePerYearINR, d.FeeBasis = feePerYear(p, d, norm, fee)
+	if onTop {
+		d.FeeBasis += " That is for the Central Licence alone. Each kitchen, shop, unit or store pays for its own as well."
+	}
 	d.FeeByYears = feeByYears(d.FeePerYearINR)
 	d.Checklist = checklistFor(d, norm)
 	d.Notes = append(notes, tierNotes(d, norm)...)
@@ -492,7 +511,7 @@ func centralTriggers(p Params, in Input) []string {
 		t = append(t, "A 100% export oriented unit is centrally licensed whatever its turnover.")
 	}
 	if in.IsEcommerce {
-		t = append(t, "An e-commerce food business operator is centrally licensed.")
+		t = append(t, "The business sells food through its own website, app or online platform. That makes it an e-commerce food business operator, which is centrally licensed.")
 	}
 	if in.MakesSpecialFood {
 		t = append(t, "Proprietary food, health supplements and nutraceuticals, non-specified food, Ayurveda Aahara and food irradiation are centrally licensed whatever the turnover.")
@@ -537,7 +556,7 @@ func centralCleared(p Params, in Input) []string {
 	c := []string{
 		turnover,
 		exports,
-		"Not an e-commerce food business operator, and no proprietary food, supplement or other food that is always centrally licensed.",
+		"Does not sell through its own website, app or platform (being listed on somebody else's does not count), and makes no proprietary food, supplement or other food that is always centrally licensed.",
 		fmt.Sprintf("Operating in %s, below the %d-state trigger.",
 			plural(in.StatesOfOperation, "state"), p.CentralMinStatesOfOperation),
 		"The premises are not inside an airport or seaport or with a Central Government agency.",

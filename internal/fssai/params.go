@@ -27,6 +27,12 @@ const (
 	// SourceKindOfBusiness is the FoSCoS list updated on 1 April 2026: the tier
 	// and the annual fee for each kind of business.
 	SourceKindOfBusiness = "https://foscos.fssai.gov.in/assets/docs/Revised_2ndApril2026KindofBusinessEligibility.pdf"
+	// SourceLicensingFAQ is FSSAI's general licensing FAQ of 21 July 2022: who is
+	// an e-commerce operator (78 to 80, 117) and who files the annual return (47,
+	// 95, 96). Its turnover and validity answers are older than the 2026 changes.
+	SourceLicensingFAQ = "https://www.fssai.gov.in/upload/uploadfiles/files/FAQs_Licensing_Registration_26_07_2022.pdf"
+	// SourceStreetVendorsAct is the 2014 Act; section 1(4) leaves out railway land.
+	SourceStreetVendorsAct = "https://prsindia.org/files/bills_acts/bills_parliament/2012/Street_Vendors__Act,_2014.pdf"
 	// SourceAmendment is the gazette text of 10 March 2026: regulation 2.1.7
 	// (validity, deemed suspension, surrender) and 2.1.1(7) (street vendors).
 	SourceAmendment = "https://taxguru.in/?p=1031206"
